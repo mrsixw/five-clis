@@ -1,3 +1,4 @@
+import math
 import re
 import sys
 from datetime import datetime
@@ -17,7 +18,6 @@ from .fsutil import atomic_write_text
 from .xdg import get_config_dir, get_config_paths
 
 __all__ = [
-    "ConfigUpdateError",
     "load_config",
     "misplaced_settings",
     "show_config",
@@ -42,7 +42,7 @@ _TRIPLE = 3
 #: Quotes a multi-line string may hold just before its closing delimiter.
 _MAX_EXTRA_QUOTES = 2
 #: A commented-out ``key =`` line; it is an option if the key is a known one.
-_COMMENTED_KEY = re.compile(r"^#\s*([A-Za-z0-9_-]+)\s*=")
+_COMMENTED_KEY = re.compile(r"""^#\s*([A-Za-z0-9_-]+|"[^"]*"|'[^']*')\s*=""")
 #: A section heading in the template, such as ``# ----- Display -----``.
 _SECTION_HEADING = re.compile(r"^# [-=]{5,}")
 #: The line ``config update`` writes above the options it adds.
@@ -169,7 +169,8 @@ def misplaced_settings(cfg: dict) -> list[tuple[str, str]]:
                         walk(entry, (*path, key))
 
     walk(cfg, ())
-    return found
+    # An array of tables repeats its entries, and so would the warning.
+    return list(dict.fromkeys(found))
 
 
 def _commented_option(line: str) -> bool:
@@ -177,7 +178,7 @@ def _commented_option(line: str) -> bool:
     match = _COMMENTED_KEY.match(line)
     if match is None:
         return False
-    key = match.group(1)
+    key = match.group(1).strip("\"'")
     return key in _template_options()
 
 
@@ -190,11 +191,12 @@ def _table_comment(line: str) -> bool:
     return (
         line.lstrip().startswith("#")
         and not _commented_option(line)
+        and not _SECTION_HEADING.match(line)
         and not _ADDED_SEPARATOR.match(line)
     )
 
 
-class ConfigUpdateError(ValueError):
+class _ConfigUpdateError(ValueError):
     """Raised when options cannot be added to a config file safely."""
 
 
@@ -335,6 +337,19 @@ def _splice(lines: list[str], at: int, addition: str) -> str:
     return f"{head}{addition}\n{''.join(lines[at:])}"
 
 
+def _same_data(left: object, right: object) -> bool:
+    """Whether two parsed TOML values are equal, a NaN equalling a NaN."""
+    if isinstance(left, float) and isinstance(right, float):
+        return left == right or (math.isnan(left) and math.isnan(right))
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(
+            _same_data(left[key], right[key]) for key in left
+        )
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(map(_same_data, left, right))
+    return bool(left == right)
+
+
 def _activate(block: str) -> str:
     """*block* with its final ``# key = value`` line uncommented."""
     *comments, option = block.split("\n")
@@ -354,13 +369,13 @@ def _place_options(
     comment, so the data must be unchanged; and with the added options
     uncommented, each must be a top-level key holding its template value. If
     the preferred spot fails, the very top of the file is tried, and checked
-    the same way. Raises :class:`ConfigUpdateError` when neither is safe, so a
+    the same way. Raises :class:`_ConfigUpdateError` when neither is safe, so a
     file the check rejected is never written.
     """
     try:
         before = tomllib.loads(content)
     except tomllib.TOMLDecodeError as exc:
-        raise ConfigUpdateError(f"the file is not valid TOML: {exc}") from exc
+        raise _ConfigUpdateError(f"the file is not valid TOML: {exc}") from exc
     expected = {
         key: tomllib.loads(_activate(block).rsplit("\n", 1)[-1])[key]
         for key, block in blocks
@@ -377,13 +392,13 @@ def _place_options(
     for line_no in dict.fromkeys([at, _TOP_OF_FILE]):
         candidate = _splice(lines, line_no, addition)
         try:
-            unchanged = tomllib.loads(candidate) == before
+            unchanged = _same_data(tomllib.loads(candidate), before)
             activated = tomllib.loads(_splice(lines, line_no, active))
         except tomllib.TOMLDecodeError:
             continue
-        if unchanged and activated == {**before, **expected}:
+        if unchanged and _same_data(activated, {**before, **expected}):
             return candidate
-    raise ConfigUpdateError("could not find a safe place for the new options")
+    raise _ConfigUpdateError("could not find a safe place for the new options")
 
 
 def write_default_config() -> Path:
@@ -448,7 +463,8 @@ def _extract_option_blocks(content: str) -> list[tuple[str, str]]:
 
 def _key_present_in_file(key: str, content: str) -> bool:
     """Return True if *key* appears as an active or commented option."""
-    pattern = rf"^#?\s*{re.escape(key)}\s*="
+    spellings = "|".join(re.escape(form) for form in (key, f'"{key}"', f"'{key}'"))
+    pattern = rf"^#?\s*(?:{spellings})\s*="
     return bool(re.search(pattern, content, re.MULTILINE))
 
 
@@ -485,6 +501,20 @@ def update_config(config_path: str | None = None) -> bool:
         click.echo(click.style(f"Error reading config: {exc}", fg="red"), err=True)
         return False
 
+    # A file that does not parse is never "up to date", and cannot be updated.
+    try:
+        parsed = tomllib.loads(existing_content)
+    except tomllib.TOMLDecodeError as exc:
+        click.echo(
+            click.style(
+                f"Error: the file is not valid TOML: {exc}. "
+                "Nothing was changed; fix it first.",
+                fg="red",
+            ),
+            err=True,
+        )
+        return False
+
     option_blocks = _extract_option_blocks(_DEFAULT_CONFIG_CONTENT)
     # Only the part above the first table, and only lines outside any string
     # or array: a key inside a table is not the top-level option, so it must
@@ -498,7 +528,7 @@ def update_config(config_path: str | None = None) -> bool:
     missing = [
         (key, block)
         for key, block in option_blocks
-        if not _key_present_in_file(key, top_level)
+        if key not in parsed and not _key_present_in_file(key, top_level)
     ]
 
     if not missing:
@@ -521,7 +551,7 @@ def update_config(config_path: str | None = None) -> bool:
     # belong to that table, and have no effect when uncommented.
     try:
         new_content = _place_options(existing_content, missing, separator)
-    except ConfigUpdateError as exc:
+    except _ConfigUpdateError as exc:
         click.echo(
             click.style(
                 f"Error: {exc}. Nothing was changed; add the options by hand.",

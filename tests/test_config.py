@@ -4,7 +4,7 @@ import pytest
 
 from fiveclis.config import (
     _DEFAULT_CONFIG_CONTENT,
-    ConfigUpdateError,
+    _ConfigUpdateError,
     _extract_option_blocks,
     _key_present_in_file,
     _place_options,
@@ -14,6 +14,9 @@ from fiveclis.config import (
     update_config,
     write_default_config,
 )
+
+TEMPLATE_DEFAULTS = {"cache": False, "seasonal-colours": True}
+OPTION_LINES = tuple(f"# {key} =" for key in TEMPLATE_DEFAULTS)
 
 
 def test_load_config_missing_explicit_path_raises(tmp_path):
@@ -319,10 +322,6 @@ def _assert_oracle(old, updated):
         assert parsed[key] == value
 
 
-TEMPLATE_DEFAULTS = {"cache": False, "seasonal-colours": True}
-OPTION_LINES = tuple(f"# {key} =" for key in TEMPLATE_DEFAULTS)
-
-
 @pytest.mark.parametrize(
     "header",
     ['["a]b"]', '[sources."a=b"]', "[['env=prod']]", '[a."b,c"."d[e"]'],
@@ -373,7 +372,7 @@ def test_no_safe_spot_raises_instead_of_producing_a_file():
     # The key is already set, so adding it again is a duplicate wherever it goes.
     content = "cache = 1\n"
     blocks = [("cache", "# cache = false")]
-    with pytest.raises(ConfigUpdateError):
+    with pytest.raises(_ConfigUpdateError):
         _place_options(content, blocks, "# --- Added ---")
 
 
@@ -384,3 +383,40 @@ def test_an_unparsable_file_is_left_untouched(tmp_path, capsys):
     assert cfg.read_text() == 'theme = "unterminated\n'
     assert not list(tmp_path.glob("*.bak.*"))
     assert "not valid TOML" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    ['"cache" = true', "'cache' = true", '# "cache" = true', "# 'cache' = true"],
+)
+def test_a_quoted_spelling_of_an_option_counts_as_present(tmp_path, spelling):
+    text = f"{spelling}\n\n{TABLE}"
+    updated = _update(tmp_path, text)
+    assert updated.count("cache = false") == 0
+    assert tomllib.loads(updated) == tomllib.loads(text)
+
+
+def test_nan_values_do_not_defeat_the_check(tmp_path):
+    text = "[thresholds]\nscore = nan\n"
+    updated = _update(tmp_path, text)
+    assert updated.endswith(text)
+    assert "# cache = false" in updated
+
+
+def test_a_broken_file_is_never_reported_up_to_date(tmp_path, capsys):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(_DEFAULT_CONFIG_CONTENT + "\nbroken = [\n")
+    assert update_config(str(cfg)) is False
+    assert "up to date" not in capsys.readouterr().err
+
+
+def test_a_heading_directly_above_the_table_stays_with_it(tmp_path):
+    text = "# ----- General -----\n# notes\n\n# ----- Servers -----\n[server]\n"
+    updated = _update(tmp_path, text)
+    assert updated.startswith("# ----- General -----\n# notes\n\n# --- Added by")
+    assert updated.endswith("# ----- Servers -----\n[server]\n")
+
+
+def test_misplaced_settings_names_an_array_entry_once():
+    cfg = {"hooks": [{"cache": 1}, {"cache": 2}]}
+    assert misplaced_settings(cfg) == [("hooks", "cache")]
