@@ -185,29 +185,30 @@ def _table_comment(line: str) -> bool:
 
 
 def _first_table(lines: list[str]) -> int | None:
-    """Index of the first table header, ignoring multi-line string contents."""
+    """Index of the first table header, ignoring strings and multi-line arrays."""
     closer: str | None = None  # the delimiter of the multi-line string we are in
+    depth = 0  # how many [ or { are open, outside strings and comments
     for index, line in enumerate(lines):
-        if closer is None and _TABLE_HEADER.match(line):
+        if closer is None and depth == 0 and _TABLE_HEADER.match(line):
             return index
-        closer = _string_state_after(line, closer)
+        closer, depth = _scan_line(line, closer, depth)
     return None
 
 
-def _string_state_after(line: str, closer: str | None) -> str | None:
-    """The multi-line string delimiter still open at the end of *line*, if any."""
+def _scan_line(line: str, closer: str | None, depth: int) -> tuple[str | None, int]:
+    """The open multi-line string delimiter and bracket depth after *line*."""
     pos = 0
     while pos < len(line):
         if closer is not None:
             end = _closing_end(line, pos, closer)
             if end is None:
-                return closer
+                return closer, depth
             pos = end
             closer = None
             continue
         char = line[pos]
         if char == "#":
-            return None
+            break
         if char in "\"'":
             if line.startswith(char * _TRIPLE, pos):
                 closer = char * _TRIPLE
@@ -215,8 +216,12 @@ def _string_state_after(line: str, closer: str | None) -> str | None:
                 continue
             pos = _skip_single_line_string(line, pos)
             continue
+        if char in "[{":
+            depth += 1
+        elif char in "]}":
+            depth = max(depth - 1, 0)
         pos += 1
-    return closer
+    return closer, depth
 
 
 def _closing_end(line: str, start: int, closer: str) -> int | None:
@@ -386,10 +391,15 @@ def update_config(config_path: str | None = None) -> bool:
         return False
 
     option_blocks = _extract_option_blocks(_DEFAULT_CONFIG_CONTENT)
+    # Only the part above the first table: a key inside a table is not the
+    # top-level option, so it must not stop the option being added.
+    existing_lines = existing_content.splitlines(keepends=True)
+    first_table = _first_table(existing_lines)
+    top_level = "".join(existing_lines[:first_table])
     missing = [
         (key, block)
         for key, block in option_blocks
-        if not _key_present_in_file(key, existing_content)
+        if not _key_present_in_file(key, top_level)
     ]
 
     if not missing:

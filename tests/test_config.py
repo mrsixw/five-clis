@@ -153,12 +153,9 @@ def test_update_config_preserves_modes(monkeypatch, tmp_path):
 
 def _update(monkeypatch, tmp_path, content):
     """Run config update on *content* and return the file it leaves."""
-    from fiveclis import config as cfg_mod
-
     cfg_file = tmp_path / "config.toml"
     cfg_file.write_text(content)
-    monkeypatch.setattr(cfg_mod, "get_config_paths", lambda: [cfg_file])
-    assert update_config() is True
+    assert update_config(str(cfg_file)) is True
     return cfg_file.read_text()
 
 
@@ -284,3 +281,31 @@ def test_a_literal_multiline_string_has_no_escapes(monkeypatch, tmp_path):
     updated = _update(monkeypatch, tmp_path, text)
     assert updated.endswith(TABLE)
     assert tomllib.loads(updated)["note"] == "ends with a backslash\\"
+
+
+@pytest.mark.parametrize(
+    "array",
+    [
+        'matrix = [\n  ["a", "b"],\n  ["c"]\n]\n',
+        "ports = [\n  [8080]\n]\n",
+        "pairs = [\n  { a = 1 },\n  [2]\n]\n",
+    ],
+)
+def test_rows_of_a_multiline_array_are_not_tables(monkeypatch, tmp_path, array):
+    text = f"{array}\n{TABLE}"
+    expected = tomllib.loads(text)
+    updated = _update(monkeypatch, tmp_path, text)
+    assert updated.endswith(TABLE)
+    assert updated.startswith(array)
+    parsed = tomllib.loads(updated)
+    assert {k: parsed[k] for k in expected} == expected
+
+
+def test_a_table_key_named_like_an_option_does_not_hide_the_option(
+    monkeypatch, tmp_path
+):
+    text = "[server]\ncache = true\n"
+    updated = _update(monkeypatch, tmp_path, text)
+    assert updated.endswith(text)
+    assert "# cache = false" in updated[: updated.index("[server]")]
+    assert tomllib.loads(updated) == {"server": {"cache": True}}
