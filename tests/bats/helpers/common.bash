@@ -73,6 +73,62 @@ stub() {
   chmod +x "${STUB_BIN}/${name}"
 }
 
+# path_without <name>... — make the named commands genuinely absent.
+#
+# A stub can only say a command exists. To prove a script copes with its
+# absence, PATH has to stop resolving it, so this rebuilds PATH from symlinks to
+# everything the real PATH offers except the named commands. The stubs in
+# ${STUB_BIN} stay first, so a stub made afterwards is still found.
+path_without() {
+  local clean="${BATS_TEST_TMPDIR}/clean_path" dir entry name hidden skip
+  local -a dirs
+  rm -rf "${clean}"
+  mkdir -p "${clean}"
+  IFS=: read -ra dirs <<< "${PATH}"
+  for dir in "${dirs[@]}"; do
+    [[ "${dir}" == "${STUB_BIN}" || ! -d "${dir}" ]] && continue
+    for entry in "${dir}"/*; do
+      name="$(basename "${entry}")"
+      skip=0
+      for hidden in "$@"; do
+        [[ "${name}" == "${hidden}" ]] && skip=1
+      done
+      [[ "${skip}" -eq 1 || -e "${clean}/${name}" ]] && continue
+      ln -s "${entry}" "${clean}/${name}"
+    done
+  done
+  for name in "$@"; do rm -f "${STUB_BIN:?}/${name}"; done
+  PATH="${STUB_BIN}:${clean}"
+  export PATH
+}
+
+# stub_python3 — a python3 that reports 3.12 and passes a version check, or
+# reports 3.9 and fails it when PYTHON_TOO_OLD is set.
+stub_python3() {
+  stub python3 <<'STUB'
+if [[ "${1:-}" == "--version" ]]; then
+  [[ -n "${PYTHON_TOO_OLD:-}" ]] && echo "Python 3.9.6" || echo "Python 3.12.0"
+  exit 0
+fi
+[[ -n "${PYTHON_TOO_OLD:-}" ]] && exit 1
+exit 0
+STUB
+}
+
+# stub_uname — answers `uname -s` with ${FAKE_UNAME:-Linux}.
+stub_uname() {
+  stub uname <<'STUB'
+echo "${FAKE_UNAME:-Linux}"
+STUB
+}
+
+# stub_man — answers `man --path` with ${FAKE_MAN_PATH:-/usr/share/man}.
+stub_man() {
+  stub man <<'STUB'
+echo "${FAKE_MAN_PATH:-/usr/share/man}"
+STUB
+}
+
 # stub_silent <name> [exit_code] — records the call and does nothing else.
 stub_silent() {
   local name="$1" code="${2:-0}"

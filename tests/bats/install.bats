@@ -44,6 +44,10 @@ case "${url}" in
     exit 0 ;;
 esac
 STUB
+
+  stub_python3
+  stub_uname
+  stub_man
 }
 
 binary_calls() { cat "${STUB_LOG}/binary.log" 2>/dev/null || true; }
@@ -180,4 +184,195 @@ binary_calls() { cat "${STUB_LOG}/binary.log" 2>/dev/null || true; }
   # script never started.
   [ "$status" -eq 0 ]
   refute_output_contains "is not in your PATH"
+}
+
+# --- Interpreter check -------------------------------------------------------
+
+@test "refuses to install when python3 is absent" {
+  path_without python3
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 1 ]
+  assert_output_contains "needs Python 3.11 or newer, but python3 was not found"
+  assert_output_contains "re-run this installer"
+}
+
+@test "refuses to install when python3 is too old" {
+  export PYTHON_TOO_OLD=1
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 1 ]
+  assert_output_contains "needs Python 3.11 or newer, but found: Python 3.9.6"
+  assert_called python3 "--version"
+}
+
+@test "downloads nothing when the interpreter is missing" {
+  path_without python3
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 1 ]
+  refute_called curl
+  [ ! -e "${FAKE_HOME}/.local/bin/${BINARY_NAME}" ]
+}
+
+@test "downloads nothing when the interpreter is too old" {
+  export PYTHON_TOO_OLD=1
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 1 ]
+  refute_called curl
+}
+
+@test "names brew when the interpreter is missing on macOS" {
+  export FAKE_UNAME=Darwin
+  path_without python3
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 1 ]
+  assert_output_contains "brew install python"
+  refute_output_contains "apt-get"
+}
+
+@test "names apt-get on a Debian-like Linux" {
+  path_without python3 apt-get dnf yum
+  stub_silent apt-get
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 1 ]
+  assert_output_contains "sudo apt-get install python3"
+}
+
+@test "names dnf on a Fedora-like Linux with no apt-get" {
+  path_without python3 apt-get dnf yum
+  stub_silent dnf
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 1 ]
+  assert_output_contains "sudo dnf install python3"
+}
+
+@test "names yum on an RPM-based Linux with no apt-get or dnf" {
+  path_without python3 apt-get dnf yum
+  stub_silent yum
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 1 ]
+  assert_output_contains "sudo yum install python3"
+}
+
+@test "points at the package manager on a Linux with none it knows" {
+  path_without python3 apt-get dnf yum
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 1 ]
+  assert_output_contains "with your distribution's package manager"
+}
+
+@test "suggests python.org on a platform it does not recognise" {
+  export FAKE_UNAME=FreeBSD
+  path_without python3
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 1 ]
+  assert_output_contains "https://www.python.org/downloads/"
+}
+
+@test "the too-old interpreter path carries the same guidance" {
+  export PYTHON_TOO_OLD=1 FAKE_UNAME=Darwin
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 1 ]
+  assert_output_contains "brew install python"
+  assert_output_contains "re-run this installer"
+}
+
+@test "the required version matches the one pyproject declares" {
+  declared="$(sed -n 's/^requires-python = ">=\(.*\)"/\1/p' "${REPO_ROOT}/pyproject.toml")"
+  [ -n "${declared}" ]
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 0 ]
+  # The installer must hand python3 the very version pyproject declares.
+  assert_called_arg python3 "${declared}"
+}
+
+# --- Failed download ---------------------------------------------------------
+
+@test "leaves no file behind when the binary download fails" {
+  # curl -o opens the output before it knows the request failed, so a failed
+  # download leaves junk behind. Make the stub do exactly that.
+  stub curl <<'STUB'
+prev=""; out=""
+for arg in "$@"; do
+  [[ "${prev}" == "-o" ]] && out="${arg}"
+  prev="${arg}"
+done
+printf 'junk\n' > "${out}"
+exit 22
+STUB
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 1 ]
+  [ ! -e "${FAKE_HOME}/.local/bin/${BINARY_NAME}" ]
+}
+
+@test "names the URL when the binary download fails" {
+  export BINARY_FAILS=1
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 1 ]
+  assert_output_contains "Failed to download binary from https://github.com/"
+  assert_output_contains "/releases/latest/download/${BINARY_NAME}"
+}
+
+@test "does not run a binary it failed to download" {
+  export BINARY_FAILS=1
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 1 ]
+  [ -z "$(binary_calls)" ]
+}
+
+# --- MANPATH -----------------------------------------------------------------
+
+@test "warns when the man directory is not on MANPATH" {
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 0 ]
+  assert_called_arg man "--path"
+  assert_output_contains "${FAKE_HOME}/.local/share/man/man1 is not in your MANPATH"
+  assert_output_contains "export MANPATH=\"${FAKE_HOME}/.local/share/man:\${MANPATH}\""
+}
+
+@test "stays quiet about MANPATH when man already knows the directory" {
+  export FAKE_MAN_PATH="/usr/share/man:${FAKE_HOME}/.local/share/man"
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 0 ]
+  refute_output_contains "is not in your MANPATH"
+}
+
+@test "stays quiet about MANPATH when the man page was not installed" {
+  export MAN_FAILS=1
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 0 ]
+  refute_output_contains "is not in your MANPATH"
 }

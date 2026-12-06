@@ -33,6 +33,20 @@ Add `~/.local/bin` to your PATH:
 export PATH="${HOME}/.local/bin:${PATH}"
 ```
 
+## `needs Python 3.11 or newer`
+
+The installed binary is a Python zipapp, so `python3` must be on your `PATH` and at least 3.11. The installer checks this before it downloads anything and exits non-zero if `python3` is missing or too old. The message names the install command for your platform (`brew install python` on macOS, `apt-get`, `dnf` or `yum` on Linux, python.org elsewhere). Install Python, then re-run the installer.
+
+## `man five-clis` finds nothing
+
+The installer puts the man page in `~/.local/share/man/man1`. If that directory is not on your `MANPATH`, the installer warns you and prints the line to add; it never edits your shell files itself:
+
+```bash
+export MANPATH="${HOME}/.local/share/man:${MANPATH}"
+```
+
+Add it to `~/.bashrc` or `~/.zshrc` and restart your shell.
+
 ## `Another five-clis shadows this install`
 
 The installer put the binary in `~/.local/bin`, but a different copy sits earlier in your `PATH` and wins every invocation. The installer names both paths and exits non-zero rather than reporting a success you cannot use.

@@ -10,6 +10,8 @@ MAN_DIR="${HOME}/.local/share/man/man1"
 BASH_COMPLETION_DIR="${HOME}/.local/share/bash-completion/completions"
 ZSH_COMPLETION_DIR="${HOME}/.local/share/zsh/site-functions"
 FISH_COMPLETION_DIR="${HOME}/.config/fish/completions"
+# Keep in step with requires-python in pyproject.toml; a bats test checks it.
+readonly MIN_PYTHON_VERSION="3.11"
 
 BOLD="\033[1m"
 GREEN="\033[32m"
@@ -19,14 +21,63 @@ RESET="\033[0m"
 
 echo -e "${BOLD}${BLUE}🍔 Firing up five-clis...${RESET}"
 
+# How to get Python, worded for the platform actually running this. A macOS
+# user told to run apt-get has been pointed somewhere their machine cannot
+# follow, which is worse than offering nothing: it reads like the installer
+# knows, and it does not. No version is pinned in the suggestion so the floor
+# above stays the single place the requirement is written down.
+python_install_hint() {
+    case "$(uname -s 2>/dev/null)" in
+        Darwin)
+            printf 'Install it with: brew install python'
+            ;;
+        Linux)
+            if command -v apt-get >/dev/null 2>&1; then
+                printf 'Install it with: sudo apt-get install python3'
+            elif command -v dnf >/dev/null 2>&1; then
+                printf 'Install it with: sudo dnf install python3'
+            elif command -v yum >/dev/null 2>&1; then
+                printf 'Install it with: sudo yum install python3'
+            else
+                printf "Install python3 with your distribution's package manager."
+            fi
+            ;;
+        *)
+            printf 'Download Python from https://www.python.org/downloads/'
+            ;;
+    esac
+}
+
+# The binary is a Python zipapp, so python3 must be on PATH at runtime and
+# recent enough to run it. Check before downloading: otherwise the install
+# reports success, leaves a binary on PATH, and the first sign of trouble is a
+# bare "env: python3: No such file or directory" — or, on an old interpreter, a
+# SyntaxError from inside the zipapp. Neither names the real problem.
+if ! command -v python3 >/dev/null 2>&1; then
+    echo -e "${BOLD}\033[31m❌ ${BINARY_NAME} needs Python ${MIN_PYTHON_VERSION} or newer, but python3 was not found.${RESET}"
+    echo -e "   $(python_install_hint)"
+    echo -e "   Then re-run this installer."
+    exit 1
+fi
+if ! python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= tuple(map(int, sys.argv[1].split("."))) else 1)' "${MIN_PYTHON_VERSION}" >/dev/null 2>&1; then
+    echo -e "${BOLD}\033[31m❌ ${BINARY_NAME} needs Python ${MIN_PYTHON_VERSION} or newer, but found: $(python3 --version 2>&1).${RESET}"
+    echo -e "   $(python_install_hint)"
+    echo -e "   Then re-run this installer."
+    exit 1
+fi
+
 echo -e "${YELLOW}Finding the latest version...${RESET}"
 RELEASE_BASE_URL="https://github.com/${REPO}/releases/latest/download"
 
 echo -e "${GREEN}Found latest release! Downloading...${RESET}"
 mkdir -p "${INSTALL_DIR}"
 
+# -f so a 404 is a failure rather than an error page written to disk; the file
+# is removed on failure because curl opens it before it knows the request
+# succeeded, and a junk file here shadows any working copy on PATH.
 if ! curl -sfL "${RELEASE_BASE_URL}/${BINARY_NAME}" -o "${EXECUTABLE_PATH}"; then
-    echo -e "${BOLD}\033[31m❌ Failed to download binary.${RESET}"
+    rm -f "${EXECUTABLE_PATH}"
+    echo -e "${BOLD}\033[31m❌ Failed to download binary from ${RELEASE_BASE_URL}/${BINARY_NAME}.${RESET}"
     exit 1
 fi
 chmod +x "${EXECUTABLE_PATH}"
@@ -41,7 +92,9 @@ echo -e "${YELLOW}Initializing default configuration...${RESET}"
 
 echo -e "${YELLOW}Installing man page...${RESET}"
 mkdir -p "${MAN_DIR}"
+MAN_INSTALLED=0
 if curl -sfL "${RELEASE_BASE_URL}/five-clis.1.gz" -o "${MAN_DIR}/five-clis.1.gz"; then
+    MAN_INSTALLED=1
     echo -e "${GREEN}📖 Man page installed. Run: ${BOLD}man five-clis${RESET}"
 else
     echo -e "${YELLOW}⚠️  Could not install man page (non-fatal).${RESET}"
@@ -109,6 +162,16 @@ if [[ ":$PATH:" != *":${INSTALL_DIR}:"* ]]; then
     echo -e "\n${BOLD}${YELLOW}⚠️  Warning: ${INSTALL_DIR} is not in your PATH.${RESET}"
     echo -e "Add this to your ~/.bashrc or ~/.zshrc:"
     echo -e "  ${BOLD}export PATH=\"${INSTALL_DIR}:\$PATH\"${RESET}"
+fi
+
+# Same for the man page: installing it is not the same as man finding it. Only
+# worth saying when the page actually landed. Print only, like the rest: this
+# script never edits rc files on the user's behalf.
+if [ "${MAN_INSTALLED}" -eq 1 ] \
+    && ! man --path 2>/dev/null | tr ':' '\n' | grep -qxF "${MAN_DIR%/man1}"; then
+    echo -e "\n${BOLD}${YELLOW}⚠️  Warning: ${MAN_DIR} is not in your MANPATH.${RESET}"
+    echo -e "To use ${BOLD}man ${BINARY_NAME}${RESET}, add this to your ~/.bashrc or ~/.zshrc:"
+    echo -e "  ${BOLD}export MANPATH=\"${MAN_DIR%/man1}:\${MANPATH}\"${RESET}"
 fi
 
 # Resolve a path to its real location, following symlinked directories, so a
