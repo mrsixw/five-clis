@@ -91,6 +91,10 @@ path_without() {
   if [[ ! -d "${clean}" ]]; then
     mkdir -p "${clean}.building"
     IFS=: read -ra dirs <<< "${PATH}"
+    # First occurrence wins, as it does when the shell resolves a command. The
+    # same name routinely appears in several directories (/bin is /usr/bin on
+    # many Linuxes). The existence test is -L, not -e: a dangling link is not -e.
+    shopt -s nullglob
     for dir in "${dirs[@]}"; do
       [[ "${dir}" == "${STUB_BIN}" || ! -d "${dir}" ]] && continue
       for entry in "${dir}"/*; do
@@ -99,10 +103,11 @@ path_without() {
         for hidden in "${HIDEABLE_COMMANDS[@]}"; do
           [[ "${name}" == "${hidden}" ]] && skip=1
         done
-        [[ "${skip}" -eq 1 || -e "${clean}.building/${name}" ]] && continue
+        [[ "${skip}" -eq 1 || -L "${clean}.building/${name}" ]] && continue
         ln -s "${entry}" "${clean}.building/${name}"
       done
     done
+    shopt -u nullglob
     mv "${clean}.building" "${clean}"
   fi
   for name in "$@"; do rm -f "${STUB_BIN:?}/${name}"; done
