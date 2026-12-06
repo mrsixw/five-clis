@@ -485,3 +485,17 @@ STUB
   assert_output_contains "needs Python 99.0 or newer, but found: Python"
   refute_called curl
 }
+
+@test "removes the temporary download when moving it into place fails" {
+  mkdir -p "${FAKE_HOME}/.local/bin"
+  printf '#!/bin/sh\necho old\n' > "${FAKE_HOME}/.local/bin/${BINARY_NAME}"
+  chmod +x "${FAKE_HOME}/.local/bin/${BINARY_NAME}"
+  stub_silent mv 1
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -ne 0 ]
+  assert_called_arg mv "-f"
+  [ "$(ls -A "${FAKE_HOME}/.local/bin")" = "${BINARY_NAME}" ]
+  [ "$("${FAKE_HOME}/.local/bin/${BINARY_NAME}")" = "old" ]
+}

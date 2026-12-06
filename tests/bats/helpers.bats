@@ -128,3 +128,14 @@ STUB
 
   [ "$(curl)" = "new-stub" ]
 }
+
+@test "path_without resolves a relative PATH entry instead of linking through it" {
+  make_cmd "${BATS_TEST_TMPDIR}/rel" relcmd relative
+  cd "${BATS_TEST_TMPDIR}"
+  PATH="rel:${PATH}"
+
+  path_without nothing-in-particular
+
+  cd /
+  [ "$(relcmd)" = "relative" ]
+}

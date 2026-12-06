@@ -114,6 +114,10 @@ path_without() {
     IFS=: read -ra dirs <<< "${source_path}"
     shopt -s nullglob
     for dir in "${dirs[@]}"; do
+      # A relative entry (an empty one means the current directory) must be made
+      # absolute, or the links built from it would point at themselves.
+      [[ -n "${dir}" ]] || dir="."
+      [[ "${dir}" == /* ]] || dir="$(cd -P "${dir}" 2>/dev/null && pwd)" || continue
       [[ "${dir}" == "${STUB_BIN}" || ! -d "${dir}" ]] && continue
       for entry in "${dir}"/*; do
         name="${entry##*/}"
@@ -179,7 +183,10 @@ STUB
 stub_man() {
   stub man <<'STUB'
 if [[ -n "${MAN_REJECTS_PATH:-}" ]]; then
+  # Usage text goes to both streams, as some mans do: stdout must not leak into
+  # the caller's idea of the search path.
   echo "man: illegal option -- -" >&2
+  echo "usage: man [-adho] [section] name ..."
   exit 1
 fi
 echo "${FAKE_MAN_PATH-/usr/share/man}"

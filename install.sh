@@ -78,6 +78,9 @@ mkdir -p "${INSTALL_DIR}"
 # EXECUTABLE_PATH would leave a junk file on failure, and deleting that junk
 # would delete the working copy a failed upgrade is supposed to leave alone.
 DOWNLOAD_PATH="${EXECUTABLE_PATH}.tmp.$$"
+# set -e would otherwise leave the temporary file behind if chmod or mv fails
+# after a successful download. Neutralised once the move has happened.
+trap 'rm -f "${DOWNLOAD_PATH}"' EXIT
 if ! curl -sfL "${RELEASE_BASE_URL}/${BINARY_NAME}" -o "${DOWNLOAD_PATH}"; then
     rm -f "${DOWNLOAD_PATH}"
     echo -e "${BOLD}\033[31m❌ Failed to download binary from ${RELEASE_BASE_URL}/${BINARY_NAME}.${RESET}"
@@ -85,6 +88,7 @@ if ! curl -sfL "${RELEASE_BASE_URL}/${BINARY_NAME}" -o "${DOWNLOAD_PATH}"; then
 fi
 chmod +x "${DOWNLOAD_PATH}"
 mv -f "${DOWNLOAD_PATH}" "${EXECUTABLE_PATH}"
+trap - EXIT
 echo -e "${BOLD}${GREEN}✅ Installed ${BINARY_NAME} to ${EXECUTABLE_PATH}!${RESET}"
 
 echo -ne "${BLUE}Installed version: ${RESET}"
