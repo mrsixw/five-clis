@@ -73,45 +73,61 @@ stub() {
   chmod +x "${STUB_BIN}/${name}"
 }
 
-# Commands a test may need genuinely absent. A stub can only say a command
-# exists, so proving a script copes with its absence means PATH must stop
-# resolving it.
-HIDEABLE_COMMANDS=(python3 apt-get dnf yum manpath)
-
-# path_without <name>... — make the named commands absent.
+# path_without <name>... — make exactly the named commands absent.
 #
-# PATH becomes ${STUB_BIN} followed by a directory of symlinks to everything the
-# real PATH offers except HIDEABLE_COMMANDS. That directory is built once per
-# test file, on first use, because symlinking all of PATH is slow. The named
-# commands lose their stubs, so a stub made afterwards is the only copy; the
-# other hideable commands stay absent unless a test stubs them.
+# A stub can only say a command exists. To prove a script copes with a command's
+# absence, PATH has to stop resolving it. This points PATH at ${STUB_BIN} plus a
+# per-test directory of symlinks to every other command the real PATH offers, so
+# the named commands are gone and nothing else is. Naming a command with a stub
+# also removes that stub; anything stubbed afterwards is the only copy.
+#
+# The farm of symlinks is the slow part, so it is built once per distinct real
+# PATH and per test file, then copied (cp -P keeps the links) for each call. The
+# first directory to hold a name wins, as it does when the shell resolves it.
 path_without() {
-  local clean="${BATS_FILE_TMPDIR}/clean_path" dir entry name hidden skip
+  local source_path name farm view key dir entry
   local -a dirs
-  if [[ ! -d "${clean}" ]]; then
-    mkdir -p "${clean}.building"
-    IFS=: read -ra dirs <<< "${PATH}"
-    # First occurrence wins, as it does when the shell resolves a command. The
-    # same name routinely appears in several directories (/bin is /usr/bin on
-    # many Linuxes). The existence test is -L, not -e: a dangling link is not -e.
+  # Remember the PATH the first call saw, so a second call in the same test
+  # filters the real PATH again rather than the already-filtered one.
+  if [[ -z "${PATH_WITHOUT_SOURCE:-}" ]]; then
+    PATH_WITHOUT_SOURCE="${PATH#"${STUB_BIN}:"}"
+    export PATH_WITHOUT_SOURCE
+  fi
+  source_path="${PATH_WITHOUT_SOURCE}"
+  # The helper's own cp and rm must come from the real PATH, not from a view a
+  # previous call has already thinned out.
+  PATH="${STUB_BIN}:${source_path}"
+  key="$(printf '%s' "${source_path}" | cksum | cut -d' ' -f1)"
+  farm="${BATS_FILE_TMPDIR}/farm_${key}"
+  if [[ ! -d "${farm}" ]]; then
+    mkdir -p "${farm}.building"
+    IFS=: read -ra dirs <<< "${source_path}"
     shopt -s nullglob
     for dir in "${dirs[@]}"; do
       [[ "${dir}" == "${STUB_BIN}" || ! -d "${dir}" ]] && continue
       for entry in "${dir}"/*; do
-        name="$(basename "${entry}")"
-        skip=0
-        for hidden in "${HIDEABLE_COMMANDS[@]}"; do
-          [[ "${name}" == "${hidden}" ]] && skip=1
-        done
-        [[ "${skip}" -eq 1 || -L "${clean}.building/${name}" ]] && continue
-        ln -s "${entry}" "${clean}.building/${name}"
+        name="${entry##*/}"
+        # -L, not -e: a dangling link is not -e, and would be linked twice.
+        [[ -L "${farm}.building/${name}" ]] && continue
+        ln -s "${entry}" "${farm}.building/${name}"
       done
     done
     shopt -u nullglob
-    mv "${clean}.building" "${clean}"
+    mv "${farm}.building" "${farm}"
   fi
-  for name in "$@"; do rm -f "${STUB_BIN:?}/${name}"; done
-  PATH="${STUB_BIN}:${clean}"
+  view="${BATS_TEST_TMPDIR}/path_view"
+  rm -rf "${view}"
+  mkdir -p "${view}"
+  # One ln for the lot: copying the farm entry by entry is several times slower.
+  # nullglob so an empty farm leaves ln with nothing to do rather than a '*'.
+  shopt -s nullglob
+  local -a links=("${farm}"/*)
+  shopt -u nullglob
+  [[ "${#links[@]}" -gt 0 ]] && ln -s "${links[@]}" "${view}/"
+  for name in "$@"; do
+    rm -f "${view:?}/${name}" "${STUB_BIN:?}/${name}"
+  done
+  PATH="${STUB_BIN}:${view}"
   export PATH
 }
 
