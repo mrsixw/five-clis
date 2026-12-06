@@ -27,6 +27,8 @@ __all__ = [
 #: A TOML table header, such as ``[server]``. Everything after the first one
 #: belongs to a table, so top-level options must be added above it.
 _TABLE_HEADER = re.compile(r"^\s*\[\[?[^\[\],=]+\]\]?\s*(#.*)?$")
+#: Quote characters that open a multi-line string when tripled.
+_TRIPLE = 3
 #: A commented-out ``key =`` line; it is an option if the key is a known one.
 _COMMENTED_KEY = re.compile(r"^#\s*([A-Za-z0-9_-]+)\s*=")
 #: A section heading in the template, such as ``# ----- Display -----``.
@@ -180,6 +182,51 @@ def _table_comment(line: str) -> bool:
     )
 
 
+def _first_table(lines: list[str]) -> int | None:
+    """Index of the first table header, ignoring multi-line string contents."""
+    closer: str | None = None  # the delimiter of the multi-line string we are in
+    for index, line in enumerate(lines):
+        if closer is None and _TABLE_HEADER.match(line):
+            return index
+        closer = _string_state_after(line, closer)
+    return None
+
+
+def _string_state_after(line: str, closer: str | None) -> str | None:
+    """The multi-line string delimiter still open at the end of *line*, if any."""
+    pos = 0
+    while pos < len(line):
+        if closer is not None:
+            end = line.find(closer, pos)
+            if end == -1:
+                return closer
+            pos = end + len(closer)
+            closer = None
+            continue
+        char = line[pos]
+        if char == "#":
+            return None
+        if char in "\"'":
+            if line.startswith(char * _TRIPLE, pos):
+                closer = char * _TRIPLE
+                pos += _TRIPLE
+                continue
+            pos = _skip_single_line_string(line, pos)
+            continue
+        pos += 1
+    return closer
+
+
+def _skip_single_line_string(line: str, start: int) -> int:
+    """Position just past the one-line string that starts at *start*."""
+    quote = line[start]
+    pos = start + 1
+    while pos < len(line) and line[pos] != quote:
+        # Only basic strings have escapes; a literal string takes every char.
+        pos += 2 if quote == '"' and line[pos] == "\\" else 1
+    return pos + 1
+
+
 def _insert_before_tables(content: str, addition: str) -> str:
     """*content* with *addition* placed above its first table.
 
@@ -191,7 +238,7 @@ def _insert_before_tables(content: str, addition: str) -> str:
     table, *addition* goes at the end.
     """
     lines = content.splitlines(keepends=True)
-    first = next((i for i, line in enumerate(lines) if _TABLE_HEADER.match(line)), None)
+    first = _first_table(lines)
     if first is None:
         if content and not content.endswith("\n"):
             content += "\n"

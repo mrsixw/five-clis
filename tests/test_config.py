@@ -232,3 +232,22 @@ def test_a_nested_array_row_is_not_mistaken_for_a_table(monkeypatch, tmp_path):
     content = 'theme = "dark"\nmatrix = [\n  ["a", "b"],\n]\n'
     updated = _update(monkeypatch, tmp_path, content)
     assert updated.startswith(content)
+
+
+def test_a_table_header_inside_a_multiline_string_is_not_a_table(monkeypatch, tmp_path):
+    for quote in ('"""', "'''"):
+        text = f"note = {quote}\n[server]\nnot a table\n{quote}\n\n{TABLE}"
+        updated = _update(monkeypatch, tmp_path, text)
+        assert updated.startswith(text.split(TABLE)[0])
+        assert updated.endswith(TABLE)
+        assert tomllib.loads(updated)["note"].startswith("[server]")
+
+
+def test_a_multiline_string_with_no_real_table_gets_options_at_the_end(
+    monkeypatch, tmp_path
+):
+    text = 'note = """one line"""\nother = """\n[server]\n"""\n'
+    updated = _update(monkeypatch, tmp_path, text)
+    assert updated.startswith(text)
+    assert "# --- Added by config update" in updated[len(text) :]
+    assert tomllib.loads(updated)["other"] == "[server]\n"

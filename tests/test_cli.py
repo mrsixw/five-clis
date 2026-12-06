@@ -624,7 +624,8 @@ def test_an_option_below_a_table_is_named_not_silently_ignored(tmp_path):
     cfg.write_text('[server]\nhost = "example.com"\nno-colour = true\n')
     result = _invoke("--config", str(cfg), "--no-update-check", "greet")
     assert result.exit_code == 0, result.output
-    assert "'no-colour' is inside [server], so it has no effect" in result.stderr
+    assert "'no-colour' is inside [server]" in result.stderr
+    assert "not read as the top-level option" in result.stderr
 
 
 def test_an_option_above_the_tables_draws_no_warning(tmp_path):
@@ -632,7 +633,7 @@ def test_an_option_above_the_tables_draws_no_warning(tmp_path):
     cfg.write_text('no-colour = true\n\n[server]\nhost = "example.com"\n')
     result = _invoke("--config", str(cfg), "--no-update-check", "greet")
     assert result.exit_code == 0, result.output
-    assert "has no effect" not in result.stderr
+    assert "is inside" not in result.stderr
 
 
 def test_config_show_warns_about_an_option_below_a_table(tmp_path):

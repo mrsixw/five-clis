@@ -267,8 +267,9 @@ def _warn_misplaced_settings(settings: Settings) -> None:
     """
     for table, key in misplaced_settings(settings.cfg):
         message = (
-            f"'{key}' is inside [{table}], so it has no effect. "
-            "Move it above the first table in your config file."
+            f"'{key}' is inside [{table}], so it is not read as "
+            "the top-level option. If you meant the top-level option, move it "
+            "above the first table in your config file."
         )
         click.echo(
             settings.theme.apply(f"⚠️  {message}", role="warn"),
