@@ -235,6 +235,7 @@ binary_calls() { cat "${STUB_LOG}/binary.log" 2>/dev/null || true; }
   run bash "${REPO_ROOT}/install.sh"
 
   [ "$status" -eq 1 ]
+  assert_called_arg uname "-s"
   assert_output_contains "brew install python"
   refute_output_contains "apt-get"
 }
@@ -328,6 +329,29 @@ STUB
 
   [ "$status" -eq 1 ]
   [ ! -e "${FAKE_HOME}/.local/bin/${BINARY_NAME}" ]
+  # No temporary download is left behind either.
+  [ -z "$(ls -A "${FAKE_HOME}/.local/bin")" ]
+}
+
+@test "a failed upgrade leaves the existing binary untouched" {
+  mkdir -p "${FAKE_HOME}/.local/bin"
+  printf '#!/bin/sh\necho old\n' > "${FAKE_HOME}/.local/bin/${BINARY_NAME}"
+  chmod +x "${FAKE_HOME}/.local/bin/${BINARY_NAME}"
+  stub curl <<'STUB'
+prev=""; out=""
+for arg in "$@"; do
+  [[ "${prev}" == "-o" ]] && out="${arg}"
+  prev="${arg}"
+done
+printf 'junk\n' > "${out}"
+exit 22
+STUB
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 1 ]
+  [ "$("${FAKE_HOME}/.local/bin/${BINARY_NAME}")" = "old" ]
+  [ "$(ls -A "${FAKE_HOME}/.local/bin")" = "${BINARY_NAME}" ]
 }
 
 @test "names the URL when the binary download fails" {
@@ -431,7 +455,8 @@ STUB
 
 use_real_python3() {
   local real
-  real="$(PATH="${PATH#"${STUB_BIN}:"}" command -v python3)"
+  real="$(PATH="${PATH#"${STUB_BIN}:"}" command -v python3 || true)"
+  [[ -n "${real}" ]] || skip "needs a real python3 on this machine"
   stub python3 <<STUB
 exec "${real}" "\$@"
 STUB

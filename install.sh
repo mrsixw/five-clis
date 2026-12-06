@@ -72,15 +72,19 @@ RELEASE_BASE_URL="https://github.com/${REPO}/releases/latest/download"
 echo -e "${GREEN}Found latest release! Downloading...${RESET}"
 mkdir -p "${INSTALL_DIR}"
 
-# -f so a 404 is a failure rather than an error page written to disk; the file
-# is removed on failure because curl opens it before it knows the request
-# succeeded, and a junk file here shadows any working copy on PATH.
-if ! curl -sfL "${RELEASE_BASE_URL}/${BINARY_NAME}" -o "${EXECUTABLE_PATH}"; then
-    rm -f "${EXECUTABLE_PATH}"
+# -f so a 404 is a failure rather than an error page written to disk. Download
+# to a temporary name and move it into place only once it is complete: curl
+# opens its output before it knows the request succeeded, so downloading onto
+# EXECUTABLE_PATH would leave a junk file on failure, and deleting that junk
+# would delete the working copy a failed upgrade is supposed to leave alone.
+DOWNLOAD_PATH="${EXECUTABLE_PATH}.tmp.$$"
+if ! curl -sfL "${RELEASE_BASE_URL}/${BINARY_NAME}" -o "${DOWNLOAD_PATH}"; then
+    rm -f "${DOWNLOAD_PATH}"
     echo -e "${BOLD}\033[31m❌ Failed to download binary from ${RELEASE_BASE_URL}/${BINARY_NAME}.${RESET}"
     exit 1
 fi
-chmod +x "${EXECUTABLE_PATH}"
+chmod +x "${DOWNLOAD_PATH}"
+mv -f "${DOWNLOAD_PATH}" "${EXECUTABLE_PATH}"
 echo -e "${BOLD}${GREEN}✅ Installed ${BINARY_NAME} to ${EXECUTABLE_PATH}!${RESET}"
 
 echo -ne "${BLUE}Installed version: ${RESET}"
@@ -174,10 +178,10 @@ fi
 man_search_dirs() {
     local found=""
     if command -v manpath >/dev/null 2>&1; then
-        found="$(manpath 2>/dev/null || true)"
+        found="$(manpath 2>/dev/null)" || found=""
     fi
     if [ -z "${found}" ]; then
-        found="$(man --path 2>/dev/null || true)"
+        found="$(man --path 2>/dev/null)" || found=""
     fi
     printf '%s' "${found}" | tr ':' '\n'
 }

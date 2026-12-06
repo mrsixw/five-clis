@@ -79,13 +79,14 @@ stub() {
 # absence, PATH has to stop resolving it. This points PATH at ${STUB_BIN} plus a
 # per-test directory of symlinks to every other command the real PATH offers, so
 # the named commands are gone and nothing else is. Naming a command with a stub
-# also removes that stub; anything stubbed afterwards is the only copy.
+# also sets that stub aside until the next call; anything stubbed afterwards
+# is the only copy.
 #
 # The farm of symlinks is the slow part, so it is built once per distinct real
 # PATH and per test file, then copied (cp -P keeps the links) for each call. The
 # first directory to hold a name wins, as it does when the shell resolves it.
 path_without() {
-  local source_path name farm view key dir entry
+  local source_path name farm view key dir entry stash
   local -a dirs
   # Remember the PATH the first call saw, so a second call in the same test
   # filters the real PATH again rather than the already-filtered one.
@@ -97,6 +98,15 @@ path_without() {
   # The helper's own cp and rm must come from the real PATH, not from a view a
   # previous call has already thinned out.
   PATH="${STUB_BIN}:${source_path}"
+  # Bring back stubs an earlier call hid, unless a newer stub took their place,
+  # so each call hides only the names it is given.
+  stash="${BATS_TEST_TMPDIR}/stub_stash"
+  mkdir -p "${stash}"
+  for entry in "${stash}"/*; do
+    [[ -e "${entry}" ]] || continue
+    [[ -e "${STUB_BIN}/${entry##*/}" ]] || mv "${entry}" "${STUB_BIN}/${entry##*/}"
+    rm -f "${entry}"
+  done
   key="$(printf '%s' "${source_path}" | cksum | cut -d' ' -f1)"
   farm="${BATS_FILE_TMPDIR}/farm_${key}"
   if [[ ! -d "${farm}" ]]; then
@@ -107,7 +117,11 @@ path_without() {
       [[ "${dir}" == "${STUB_BIN}" || ! -d "${dir}" ]] && continue
       for entry in "${dir}"/*; do
         name="${entry##*/}"
-        # -L, not -e: a dangling link is not -e, and would be linked twice.
+        # Only an executable regular file counts (-f and -x follow links), the
+        # way the shell skips a dangling link, a directory or a plain file when
+        # resolving a command; the first one that counts wins. -L on the farm
+        # side, since an existing link may itself be dangling.
+        [[ -f "${entry}" && -x "${entry}" ]] || continue
         [[ -L "${farm}.building/${name}" ]] && continue
         ln -s "${entry}" "${farm}.building/${name}"
       done
@@ -125,7 +139,8 @@ path_without() {
   shopt -u nullglob
   [[ "${#links[@]}" -gt 0 ]] && ln -s "${links[@]}" "${view}/"
   for name in "$@"; do
-    rm -f "${view:?}/${name}" "${STUB_BIN:?}/${name}"
+    rm -f "${view:?}/${name}"
+    [[ ! -e "${STUB_BIN}/${name}" ]] || mv "${STUB_BIN}/${name}" "${stash}/${name}"
   done
   PATH="${STUB_BIN}:${view}"
   export PATH
