@@ -48,6 +48,12 @@ Feature: CLI contract
     Then the exit code is 0
     And stdout carries no ANSI colour
 
+  Scenario: NO_COLOR disables colour on both streams
+    Given the environment variable "NO_COLOR" is set to "1"
+    When I run the CLI with `--theme rainbow greet --name Ada`
+    Then the exit code is 0
+    And neither stdout nor stderr carries ANSI colour
+
   Scenario Outline: Completion scripts are evaluable by <shell>
     When I run the CLI with `completions <shell>`
     Then the exit code is 0

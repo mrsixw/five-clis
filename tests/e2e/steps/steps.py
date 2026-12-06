@@ -70,6 +70,12 @@ def _stdout_uncoloured(result):
     assert not found, f"--no-colour still emitted {len(found)} escapes"
 
 
+@then("neither stdout nor stderr carries ANSI colour")
+def _no_colour_anywhere(result):
+    found = ANSI.findall(result.stdout) + ANSI.findall(result.stderr)
+    assert not found, f"colour was not disabled: {len(found)} escapes emitted"
+
+
 @then("stdout is valid JSON", target_fixture="payload")
 def _stdout_json(result):
     return json.loads(result.stdout)
@@ -89,6 +95,13 @@ def _names_binary(result, binary_name):
 
 
 # ── The config file on disk ────────────────────────────────────────────────
+
+
+@given(
+    parsers.parse('the environment variable "{name}" is set to "{value}"'),
+)
+def _env_var_set(cli_env, name, value):
+    cli_env[name] = value
 
 
 @given("no config file exists")
