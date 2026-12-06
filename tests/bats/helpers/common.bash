@@ -73,30 +73,38 @@ stub() {
   chmod +x "${STUB_BIN}/${name}"
 }
 
-# path_without <name>... — make the named commands genuinely absent.
+# Commands a test may need genuinely absent. A stub can only say a command
+# exists, so proving a script copes with its absence means PATH must stop
+# resolving it.
+HIDEABLE_COMMANDS=(python3 apt-get dnf yum manpath)
+
+# path_without <name>... — make the named commands absent.
 #
-# A stub can only say a command exists. To prove a script copes with its
-# absence, PATH has to stop resolving it, so this rebuilds PATH from symlinks to
-# everything the real PATH offers except the named commands. The stubs in
-# ${STUB_BIN} stay first, so a stub made afterwards is still found.
+# PATH becomes ${STUB_BIN} followed by a directory of symlinks to everything the
+# real PATH offers except HIDEABLE_COMMANDS. That directory is built once per
+# test file, on first use, because symlinking all of PATH is slow. The named
+# commands lose their stubs, so a stub made afterwards is the only copy; the
+# other hideable commands stay absent unless a test stubs them.
 path_without() {
-  local clean="${BATS_TEST_TMPDIR}/clean_path" dir entry name hidden skip
+  local clean="${BATS_FILE_TMPDIR}/clean_path" dir entry name hidden skip
   local -a dirs
-  rm -rf "${clean}"
-  mkdir -p "${clean}"
-  IFS=: read -ra dirs <<< "${PATH}"
-  for dir in "${dirs[@]}"; do
-    [[ "${dir}" == "${STUB_BIN}" || ! -d "${dir}" ]] && continue
-    for entry in "${dir}"/*; do
-      name="$(basename "${entry}")"
-      skip=0
-      for hidden in "$@"; do
-        [[ "${name}" == "${hidden}" ]] && skip=1
+  if [[ ! -d "${clean}" ]]; then
+    mkdir -p "${clean}.building"
+    IFS=: read -ra dirs <<< "${PATH}"
+    for dir in "${dirs[@]}"; do
+      [[ "${dir}" == "${STUB_BIN}" || ! -d "${dir}" ]] && continue
+      for entry in "${dir}"/*; do
+        name="$(basename "${entry}")"
+        skip=0
+        for hidden in "${HIDEABLE_COMMANDS[@]}"; do
+          [[ "${name}" == "${hidden}" ]] && skip=1
+        done
+        [[ "${skip}" -eq 1 || -e "${clean}.building/${name}" ]] && continue
+        ln -s "${entry}" "${clean}.building/${name}"
       done
-      [[ "${skip}" -eq 1 || -e "${clean}/${name}" ]] && continue
-      ln -s "${entry}" "${clean}/${name}"
     done
-  done
+    mv "${clean}.building" "${clean}"
+  fi
   for name in "$@"; do rm -f "${STUB_BIN:?}/${name}"; done
   PATH="${STUB_BIN}:${clean}"
   export PATH
@@ -122,10 +130,23 @@ echo "${FAKE_UNAME:-Linux}"
 STUB
 }
 
-# stub_man — answers `man --path` with ${FAKE_MAN_PATH:-/usr/share/man}.
+# stub_manpath — answers `manpath` with ${FAKE_MAN_PATH-/usr/share/man}.
+stub_manpath() {
+  stub manpath <<'STUB'
+echo "${FAKE_MAN_PATH-/usr/share/man}"
+STUB
+}
+
+# stub_man — answers `man --path` with ${FAKE_MAN_PATH-/usr/share/man}, or,
+# when MAN_REJECTS_PATH is set, behaves like macOS man: rejects the flag with a
+# message on stderr and prints no paths.
 stub_man() {
   stub man <<'STUB'
-echo "${FAKE_MAN_PATH:-/usr/share/man}"
+if [[ -n "${MAN_REJECTS_PATH:-}" ]]; then
+  echo "man: illegal option -- -" >&2
+  exit 1
+fi
+echo "${FAKE_MAN_PATH-/usr/share/man}"
 STUB
 }
 

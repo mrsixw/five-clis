@@ -167,8 +167,25 @@ fi
 # Same for the man page: installing it is not the same as man finding it. Only
 # worth saying when the page actually landed. Print only, like the rest: this
 # script never edits rc files on the user's behalf.
+# Print man's search path, one directory per line, or nothing when it cannot be
+# found out. `manpath` is the portable query: macOS's man has no --path (it
+# rejects the flag and prints nothing) while man-db Linux has both. Never guess:
+# empty output means "cannot tell", and the caller must not warn on it.
+man_search_dirs() {
+    local found=""
+    if command -v manpath >/dev/null 2>&1; then
+        found="$(manpath 2>/dev/null || true)"
+    fi
+    if [ -z "${found}" ]; then
+        found="$(man --path 2>/dev/null || true)"
+    fi
+    printf '%s' "${found}" | tr ':' '\n'
+}
+
+MAN_SEARCH_DIRS="$(man_search_dirs)"
 if [ "${MAN_INSTALLED}" -eq 1 ] \
-    && ! man --path 2>/dev/null | tr ':' '\n' | grep -qxF "${MAN_DIR%/man1}"; then
+    && [ -n "${MAN_SEARCH_DIRS}" ] \
+    && ! printf '%s\n' "${MAN_SEARCH_DIRS}" | grep -qxF "${MAN_DIR%/man1}"; then
     echo -e "\n${BOLD}${YELLOW}⚠️  Warning: ${MAN_DIR} is not in your MANPATH.${RESET}"
     echo -e "To use ${BOLD}man ${BINARY_NAME}${RESET}, add this to your ~/.bashrc or ~/.zshrc:"
     echo -e "  ${BOLD}export MANPATH=\"${MAN_DIR%/man1}:\${MANPATH}\"${RESET}"

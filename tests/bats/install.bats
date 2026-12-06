@@ -48,6 +48,7 @@ STUB
   stub_python3
   stub_uname
   stub_man
+  stub_manpath
 }
 
 binary_calls() { cat "${STUB_LOG}/binary.log" 2>/dev/null || true; }
@@ -354,7 +355,7 @@ STUB
   run bash "${REPO_ROOT}/install.sh"
 
   [ "$status" -eq 0 ]
-  assert_called_arg man "--path"
+  assert_called manpath ""
   assert_output_contains "${FAKE_HOME}/.local/share/man/man1 is not in your MANPATH"
   assert_output_contains "export MANPATH=\"${FAKE_HOME}/.local/share/man:\${MANPATH}\""
 }
@@ -375,4 +376,87 @@ STUB
 
   [ "$status" -eq 0 ]
   refute_output_contains "is not in your MANPATH"
+}
+
+@test "asks manpath, not man, when manpath exists" {
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 0 ]
+  refute_called man
+}
+
+@test "falls back to man --path when there is no manpath" {
+  path_without manpath
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 0 ]
+  assert_called_arg man "--path"
+  assert_output_contains "is not in your MANPATH"
+}
+
+@test "the man --path fallback stays quiet when man knows the directory" {
+  export FAKE_MAN_PATH="${FAKE_HOME}/.local/share/man"
+  path_without manpath
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 0 ]
+  refute_output_contains "is not in your MANPATH"
+}
+
+@test "does not warn when neither manpath nor man --path can answer" {
+  # macOS man rejects --path and prints nothing; with no manpath either there
+  # is no way to tell, and guessing wrong nags every user.
+  export MAN_REJECTS_PATH=1
+  path_without manpath
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 0 ]
+  refute_output_contains "is not in your MANPATH"
+}
+
+@test "does not warn when manpath is empty and man rejects --path" {
+  export MAN_REJECTS_PATH=1 FAKE_MAN_PATH=""
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 0 ]
+  refute_output_contains "is not in your MANPATH"
+}
+
+# --- The real version check --------------------------------------------------
+# stub_python3 never evaluates the check expression, so these run it for real.
+
+use_real_python3() {
+  local real
+  real="$(PATH="${PATH#"${STUB_BIN}:"}" command -v python3)"
+  stub python3 <<STUB
+exec "${real}" "\$@"
+STUB
+}
+
+@test "the real version check passes against the real python3" {
+  use_real_python3
+  "${STUB_BIN}/python3" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' \
+    || skip "needs a python3 of at least 3.11 on this machine"
+
+  run bash "${REPO_ROOT}/install.sh"
+
+  [ "$status" -eq 0 ]
+  refute_output_contains "needs Python"
+}
+
+@test "the real version check fails when the minimum is impossibly high" {
+  use_real_python3
+  sed 's/^readonly MIN_PYTHON_VERSION=.*/readonly MIN_PYTHON_VERSION="99.0"/' \
+    "${REPO_ROOT}/install.sh" > "${BATS_TEST_TMPDIR}/install.sh"
+  grep -q '"99.0"' "${BATS_TEST_TMPDIR}/install.sh"
+
+  run bash "${BATS_TEST_TMPDIR}/install.sh"
+
+  [ "$status" -eq 1 ]
+  assert_output_contains "needs Python 99.0 or newer, but found: Python"
+  refute_called curl
 }
