@@ -36,9 +36,9 @@ _DEFAULT_CONFIG_CONTENT = """\
 # theme = "default"
 
 # Disable all ANSI colour output.
-# Also honoured via the FIVE_CLIS_NO_COLOUR environment variable, set to any
-# non-empty value.
-# Equivalent to: --no-colour
+# Also honoured via the NO_COLOR or FIVE_CLIS_NO_COLOUR environment variables,
+# set to any non-empty value.
+# Equivalent to: --no-colour (or --no-color)
 # no-colour = false
 
 # ----- Seasonal colours -----

@@ -97,10 +97,11 @@ five-clis --seasonal-calendar off
 
 Config key: `seasonal-calendar = "western"`
 
-### `--no-colour`
+### `--no-colour` / `--no-color`
 
-Disable all ANSI colour output. Also honoured via the `FIVE_CLIS_NO_COLOUR`
-environment variable, set to any non-empty value.
+Disable all ANSI colour output. `--no-color` is an alias. Also honoured via the
+standard `NO_COLOR` or the `FIVE_CLIS_NO_COLOUR` environment variable, set to
+any non-empty value.
 
 Config key: `no-colour = false`
 
@@ -140,11 +141,11 @@ check off is enough; none of them can switch it back on.
 
 ### Environment variable semantics
 
-Both `FIVE_CLIS_NO_COLOUR` and `FIVE_CLIS_NO_UPDATE_CHECK` are resolved by
+`NO_COLOR`, `FIVE_CLIS_NO_COLOUR` and `FIVE_CLIS_NO_UPDATE_CHECK` are resolved by
 **presence**, following the [no-color.org](https://no-color.org) convention:
 any non-empty value switches the behaviour off, and only unset or empty leaves
 it on. The value is never parsed, so `=0` and `=false` still disable — and a
-stray `FIVE_CLIS_NO_COLOUR=maybe` in a shell profile is harmless rather than
+stray `NO_COLOR=maybe` in a shell profile is harmless rather than
 fatal.
 
 ### `--update-summary` / `--no-update-summary`

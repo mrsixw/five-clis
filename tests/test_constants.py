@@ -7,6 +7,8 @@ def test_app_identity():
     assert constants.APP_NAME == "fiveclis"
     assert constants.BINARY_NAME == "five-clis"
     assert constants.ENVVAR_PREFIX == "FIVE_CLIS"
+    assert constants.NO_COLOR_ENVVAR == "NO_COLOR"
+    assert "NO_COLOR_ENVVAR" in constants.__all__
     assert constants.LOG_FILENAME == "fiveclis.log"
 
 

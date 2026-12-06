@@ -28,6 +28,7 @@ from .constants import (
     BINARY_NAME,
     DEFAULT_CACHE_TTL,
     ENVVAR_PREFIX,
+    NO_COLOR_ENVVAR,
 )
 from .logger import configure as configure_logging
 from .settings import Settings
@@ -56,6 +57,10 @@ __all__ = [
 
 _CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
 
+# ctx.meta key carrying the flag/env colour decision to commands that run
+# without Settings, such as ``update``.
+_COLOUR_META_KEY = "fiveclis.colour"
+
 # Subcommands that must run before, and independently of, config resolution.
 CONFIG_FREE_COMMANDS = frozenset({"completions", "update"})
 
@@ -64,8 +69,8 @@ def env_flag_is_set(name: str) -> bool:
     """Report whether an environment variable is set to any non-empty value.
 
     This is the no-color.org convention: presence is the signal and the value
-    is deliberately ignored, so ``FIVE_CLIS_NO_COLOUR=0`` disables colour just
-    as ``=1`` does.
+    is deliberately ignored, so ``NO_COLOR=0`` and
+    ``FIVE_CLIS_NO_COLOUR=0`` disable colour just as ``=1`` does.
 
     Click's ``envvar=`` on a boolean flag cannot express this. It routes the
     value through the BOOL converter, so ``=false`` reads as "leave it on" —
@@ -112,16 +117,17 @@ def resolve_option(flag_value, cfg: dict, key: str, default):
 )
 @click.option(
     "--no-colour",
+    "--no-color",
     "no_colour",
     is_flag=True,
     default=False,
-    # No envvar= here: Click would route FIVE_CLIS_NO_COLOUR through its BOOL
+    # No envvar= here: Click would route NO_COLOR through its BOOL
     # converter, so unrecognised values abort the run. Resolved by presence in
     # the callback instead — see env_flag_is_set.
     help=(
         "Disable all ANSI colour output."
-        f" Also honoured via {ENVVAR_PREFIX}_NO_COLOUR, set to any"
-        " non-empty value."
+        f" Also honoured via {NO_COLOR_ENVVAR} or {ENVVAR_PREFIX}_NO_COLOUR,"
+        " set to any non-empty value."
     ),
 )
 # ── Caching ─────────────────────────────────────────────────────────────────
@@ -206,7 +212,12 @@ def main(
     # Resolved by presence, not parsed: see env_flag_is_set. Composed with
     # the flag, and for the update check with the config key below too, so any
     # one of them switching it off is enough and none can switch it back on.
-    no_colour = no_colour or env_flag_is_set(f"{ENVVAR_PREFIX}_NO_COLOUR")
+    no_colour = (
+        no_colour
+        or env_flag_is_set(NO_COLOR_ENVVAR)
+        or env_flag_is_set(f"{ENVVAR_PREFIX}_NO_COLOUR")
+    )
+    ctx.meta[_COLOUR_META_KEY] = not no_colour
     no_update_check = no_update_check or env_flag_is_set(
         f"{ENVVAR_PREFIX}_NO_UPDATE_CHECK"
     )
@@ -478,11 +489,16 @@ def _current_executable_path() -> str:
 
 
 @main.command()
-def update():
+@click.pass_context
+def update(ctx: click.Context):
     """Download and install the latest five-clis release over this executable."""
+    # Settings does not exist here (config-free), so use the flag/env decision.
+    # None keeps Click's usual tty detection; False strips the escapes.
+    colour = None if ctx.meta.get(_COLOUR_META_KEY, True) else False
     click.echo(
         click.style("🔍 Checking for a newer release...", fg="cyan"),
         err=True,
+        color=colour,
     )
     status, current, detail = perform_update(_current_executable_path())
 
@@ -494,12 +510,14 @@ def update():
         click.echo(
             click.style(f"✅ Already up to date, v{current}.", fg="green"),
             err=True,
+            color=colour,
         )
         return
 
     click.echo(
         click.style(f"✅ five-clis has been updated to v{detail}.", fg="green"),
         err=True,
+        color=colour,
     )
     # The completion scripts re-invoke the binary, so they track it for free.
     # The man page is a static file and may sit somewhere needing privileges,
@@ -509,4 +527,5 @@ def update():
             "   Re-run install.sh if you also want a refreshed man page.", fg="cyan"
         ),
         err=True,
+        color=colour,
     )
