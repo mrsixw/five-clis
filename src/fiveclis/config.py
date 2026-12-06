@@ -17,6 +17,7 @@ from .fsutil import atomic_write_text
 from .xdg import get_config_dir, get_config_paths
 
 __all__ = [
+    "ConfigUpdateError",
     "load_config",
     "misplaced_settings",
     "show_config",
@@ -24,9 +25,18 @@ __all__ = [
     "write_default_config",
 ]
 
-#: A TOML table header, such as ``[server]``. Everything after the first one
-#: belongs to a table, so top-level options must be added above it.
-_TABLE_HEADER = re.compile(r"^\s*\[\[?[^\[\],=]+\]\]?\s*(#.*)?$")
+#: One part of a TOML key: bare, "basic" or 'literal'. Quoted parts may hold
+#: any of ``] [ = ,``.
+_KEY_PART = r"""(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')"""
+#: A TOML table header, such as ``[server]`` or ``[[a."b.c"]]``. Everything
+#: after the first one belongs to a table, so top-level options must be added
+#: above it.
+_TABLE_HEADER = re.compile(
+    rf"^\s*\[\[?\s*{_KEY_PART}(?:\s*\.\s*{_KEY_PART})*\s*\]\]?\s*(?:#.*)?$"
+)
+#: Where in the file to put the options when no better place is safe: the very
+#: top, which is always top level and outside any string or array.
+_TOP_OF_FILE = 0
 #: Quote characters that open a multi-line string when tripled.
 _TRIPLE = 3
 #: Quotes a multi-line string may hold just before its closing delimiter.
@@ -34,7 +44,7 @@ _MAX_EXTRA_QUOTES = 2
 #: A commented-out ``key =`` line; it is an option if the key is a known one.
 _COMMENTED_KEY = re.compile(r"^#\s*([A-Za-z0-9_-]+)\s*=")
 #: A section heading in the template, such as ``# ----- Display -----``.
-_SECTION_HEADING = re.compile(r"^# -{5}")
+_SECTION_HEADING = re.compile(r"^# [-=]{5,}")
 #: The line ``config update`` writes above the options it adds.
 _ADDED_SEPARATOR = re.compile(r"^# --- Added by config update \(")
 
@@ -184,15 +194,40 @@ def _table_comment(line: str) -> bool:
     )
 
 
-def _first_table(lines: list[str]) -> int | None:
-    """Index of the first table header, ignoring strings and multi-line arrays."""
+class ConfigUpdateError(ValueError):
+    """Raised when options cannot be added to a config file safely."""
+
+
+def _split_lines(content: str) -> list[str]:
+    """Split *content* at TOML newlines only, keeping each line's ending.
+
+    ``str.splitlines`` also splits at U+2028, U+2029 and U+0085, which TOML
+    allows inside a string, so it must not be used here.
+    """
+    return [line for line in re.split(r"(?<=\n)", content) if line]
+
+
+def _plain_lines(lines: list[str]) -> list[bool]:
+    """Per line: does it start outside every string and array?
+
+    Only such a line can be a table header, a comment, or a key of its own;
+    a line that starts inside a multi-line string or array is data.
+    """
     closer: str | None = None  # the delimiter of the multi-line string we are in
     depth = 0  # how many [ or { are open, outside strings and comments
-    for index, line in enumerate(lines):
-        if closer is None and depth == 0 and _TABLE_HEADER.match(line):
-            return index
+    plain: list[bool] = []
+    for line in lines:
+        plain.append(closer is None and depth == 0)
         closer, depth = _scan_line(line, closer, depth)
-    return None
+    return plain
+
+
+def _first_table(lines: list[str], plain: list[bool]) -> int | None:
+    """Index of the first table header, or None."""
+    return next(
+        (i for i, line in enumerate(lines) if plain[i] and _TABLE_HEADER.match(line)),
+        None,
+    )
 
 
 def _scan_line(line: str, closer: str | None, depth: int) -> tuple[str | None, int]:
@@ -258,28 +293,27 @@ def _skip_single_line_string(line: str, start: int) -> int:
     return pos + 1
 
 
-def _insert_before_tables(content: str, addition: str) -> str:
-    """*content* with *addition* placed above its first table.
+def _preferred_line(lines: list[str], plain: list[bool], first: int | None) -> int:
+    """The line to insert the options before, as a nicety rather than a promise.
 
-    The comment lines straight above that table stay with it. So does the
+    The comment lines straight above the first table stay with it. So does the
     nearest section heading above those, when only comments and blank lines
     come between: the options go above it, not under a heading that is about
     the tables. A commented-out option on the way up means the heading
     belongs to that option's section, so the options stay below it. With no
-    table, *addition* goes at the end.
+    table, the end of the file. Lines inside a string or array are never
+    walked over. The result is checked by :func:`_place_options`.
     """
-    lines = content.splitlines(keepends=True)
-    first = _first_table(lines)
     if first is None:
-        if content and not content.endswith("\n"):
-            content += "\n"
-        return f"{content}\n{addition}"
+        return len(lines)
     at = first
-    while at and _table_comment(lines[at - 1]):
+    while at and plain[at - 1] and _table_comment(lines[at - 1]):
         at -= 1
-    above = first
+    above = at
     while above:
         line = lines[above - 1]
+        if not plain[above - 1]:
+            break
         if line.strip() and not line.lstrip().startswith("#"):
             break
         if _commented_option(line) or _ADDED_SEPARATOR.match(line):
@@ -288,7 +322,68 @@ def _insert_before_tables(content: str, addition: str) -> str:
         if _SECTION_HEADING.match(line):
             at = above
             break
-    return "".join(lines[:at]) + f"{addition}\n" + "".join(lines[at:])
+    return at
+
+
+def _splice(lines: list[str], at: int, addition: str) -> str:
+    """*lines* with *addition* inserted before line *at*."""
+    head = "".join(lines[:at])
+    if at >= len(lines):
+        if head and not head.endswith("\n"):
+            head += "\n"
+        return f"{head}\n{addition}" if head else addition
+    return f"{head}{addition}\n{''.join(lines[at:])}"
+
+
+def _activate(block: str) -> str:
+    """*block* with its final ``# key = value`` line uncommented."""
+    *comments, option = block.split("\n")
+    return "\n".join([*comments, option.removeprefix("# ")])
+
+
+def _place_options(
+    content: str,
+    blocks: list[tuple[str, str]],
+    separator: str,
+    at: int | None = None,
+) -> str:
+    """*content* with the option *blocks* added, verified before it is returned.
+
+    The scanner only picks a preferred spot (*at* overrides it). Whatever spot
+    is tried is checked with the TOML parser itself: everything added is a
+    comment, so the data must be unchanged; and with the added options
+    uncommented, each must be a top-level key holding its template value. If
+    the preferred spot fails, the very top of the file is tried, and checked
+    the same way. Raises :class:`ConfigUpdateError` when neither is safe, so a
+    file the check rejected is never written.
+    """
+    try:
+        before = tomllib.loads(content)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigUpdateError(f"the file is not valid TOML: {exc}") from exc
+    expected = {
+        key: tomllib.loads(_activate(block).rsplit("\n", 1)[-1])[key]
+        for key, block in blocks
+    }
+    addition = f"{separator}\n" + "".join(f"\n{block}\n" for _k, block in blocks)
+    active = f"{separator}\n" + "".join(
+        f"\n{_activate(block)}\n" for _k, block in blocks
+    )
+
+    lines = _split_lines(content)
+    if at is None:
+        plain = _plain_lines(lines)
+        at = _preferred_line(lines, plain, _first_table(lines, plain))
+    for line_no in dict.fromkeys([at, _TOP_OF_FILE]):
+        candidate = _splice(lines, line_no, addition)
+        try:
+            unchanged = tomllib.loads(candidate) == before
+            activated = tomllib.loads(_splice(lines, line_no, active))
+        except tomllib.TOMLDecodeError:
+            continue
+        if unchanged and activated == {**before, **expected}:
+            return candidate
+    raise ConfigUpdateError("could not find a safe place for the new options")
 
 
 def write_default_config() -> Path:
@@ -391,11 +486,15 @@ def update_config(config_path: str | None = None) -> bool:
         return False
 
     option_blocks = _extract_option_blocks(_DEFAULT_CONFIG_CONTENT)
-    # Only the part above the first table: a key inside a table is not the
-    # top-level option, so it must not stop the option being added.
-    existing_lines = existing_content.splitlines(keepends=True)
-    first_table = _first_table(existing_lines)
-    top_level = "".join(existing_lines[:first_table])
+    # Only the part above the first table, and only lines outside any string
+    # or array: a key inside a table is not the top-level option, so it must
+    # not stop the option being added.
+    existing_lines = _split_lines(existing_content)
+    plain = _plain_lines(existing_lines)
+    first_table = _first_table(existing_lines, plain)
+    top_level = "".join(
+        line for line, is_plain in zip(existing_lines[:first_table], plain) if is_plain
+    )
     missing = [
         (key, block)
         for key, block in option_blocks
@@ -407,18 +506,6 @@ def update_config(config_path: str | None = None) -> bool:
             click.style("✅ Config is already up to date.", fg="green"), err=True
         )
         return True
-
-    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    backup_path = existing_path.parent / (existing_path.name + f".bak.{timestamp}")
-    try:
-        # the backup holds the same secrets as the config; match its mode
-        atomic_write_text(
-            backup_path, existing_content, mode=existing_path.stat().st_mode
-        )
-    except OSError as exc:
-        click.echo(click.style(f"Error writing backup: {exc}", fg="red"), err=True)
-        return False
-    click.echo(f"💾 Backup saved to {backup_path}", err=True)
 
     try:
         _version = pkg_version(APP_NAME)
@@ -432,8 +519,29 @@ def update_config(config_path: str | None = None) -> bool:
 
     # Above the first table: an option added after a [name] header would
     # belong to that table, and have no effect when uncommented.
-    addition = f"{separator}\n" + "".join(f"\n{block}\n" for _key, block in missing)
-    new_content = _insert_before_tables(existing_content, addition)
+    try:
+        new_content = _place_options(existing_content, missing, separator)
+    except ConfigUpdateError as exc:
+        click.echo(
+            click.style(
+                f"Error: {exc}. Nothing was changed; add the options by hand.",
+                fg="red",
+            ),
+            err=True,
+        )
+        return False
+
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    backup_path = existing_path.parent / (existing_path.name + f".bak.{timestamp}")
+    try:
+        # the backup holds the same secrets as the config; match its mode
+        atomic_write_text(
+            backup_path, existing_content, mode=existing_path.stat().st_mode
+        )
+    except OSError as exc:
+        click.echo(click.style(f"Error writing backup: {exc}", fg="red"), err=True)
+        return False
+    click.echo(f"💾 Backup saved to {backup_path}", err=True)
 
     try:
         atomic_write_text(existing_path, new_content)
