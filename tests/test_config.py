@@ -251,3 +251,36 @@ def test_a_multiline_string_with_no_real_table_gets_options_at_the_end(
     assert updated.startswith(text)
     assert "# --- Added by config update" in updated[len(text) :]
     assert tomllib.loads(updated)["other"] == "[server]\n"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        'a \\""" b',  # escaped quote, then two more
+        'a \\" "" b',
+        'a \\\\\\""" b',  # three backslashes: the quote is still escaped
+    ],
+)
+def test_escaped_quotes_do_not_close_a_basic_multiline_string(
+    monkeypatch, tmp_path, body
+):
+    text = f'note = """\n{body}\n[server]\nx\n"""\n\n{TABLE}'
+    expected = tomllib.loads(text)["note"]
+    updated = _update(monkeypatch, tmp_path, text)
+    assert updated.endswith(TABLE)
+    assert updated.startswith(text.split(TABLE)[0])
+    assert tomllib.loads(updated)["note"] == expected
+
+
+def test_extra_quotes_before_the_closer_belong_to_the_string(monkeypatch, tmp_path):
+    text = f'note = """\nends with quotes"""""\nother = 1\n\n{TABLE}'
+    updated = _update(monkeypatch, tmp_path, text)
+    assert updated.endswith(TABLE)
+    assert tomllib.loads(updated)["note"] == 'ends with quotes""'
+
+
+def test_a_literal_multiline_string_has_no_escapes(monkeypatch, tmp_path):
+    text = f"note = '''\nends with a backslash\\'''\n\n{TABLE}"
+    updated = _update(monkeypatch, tmp_path, text)
+    assert updated.endswith(TABLE)
+    assert tomllib.loads(updated)["note"] == "ends with a backslash\\"

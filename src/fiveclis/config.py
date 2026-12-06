@@ -29,6 +29,8 @@ __all__ = [
 _TABLE_HEADER = re.compile(r"^\s*\[\[?[^\[\],=]+\]\]?\s*(#.*)?$")
 #: Quote characters that open a multi-line string when tripled.
 _TRIPLE = 3
+#: Quotes a multi-line string may hold just before its closing delimiter.
+_MAX_EXTRA_QUOTES = 2
 #: A commented-out ``key =`` line; it is an option if the key is a known one.
 _COMMENTED_KEY = re.compile(r"^#\s*([A-Za-z0-9_-]+)\s*=")
 #: A section heading in the template, such as ``# ----- Display -----``.
@@ -197,10 +199,10 @@ def _string_state_after(line: str, closer: str | None) -> str | None:
     pos = 0
     while pos < len(line):
         if closer is not None:
-            end = line.find(closer, pos)
-            if end == -1:
+            end = _closing_end(line, pos, closer)
+            if end is None:
                 return closer
-            pos = end + len(closer)
+            pos = end
             closer = None
             continue
         char = line[pos]
@@ -215,6 +217,30 @@ def _string_state_after(line: str, closer: str | None) -> str | None:
             continue
         pos += 1
     return closer
+
+
+def _closing_end(line: str, start: int, closer: str) -> int | None:
+    """Position just past the *closer* that ends a multi-line string, if any.
+
+    A basic string's backslash escapes the next character, so an escaped quote
+    does not count; a literal string has no escapes. A run of more than three
+    quotes closes the string, the extra ones (at most two) being its content.
+    """
+    quote = closer[0]
+    pos = start
+    while pos < len(line):
+        if quote == '"' and line[pos] == "\\":
+            pos += 2
+        elif line[pos] == quote:
+            run = 1
+            while pos + run < len(line) and line[pos + run] == quote:
+                run += 1
+            if run >= _TRIPLE:
+                return pos + min(run, _TRIPLE + _MAX_EXTRA_QUOTES)
+            pos += run
+        else:
+            pos += 1
+    return None
 
 
 def _skip_single_line_string(line: str, start: int) -> int:
