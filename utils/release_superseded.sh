@@ -22,6 +22,8 @@ readonly BUMP_SUBJECT_PREFIX="chore: bump version"
 # GitHub does not start workflow runs for a push whose head commit message
 # carries one of these.
 readonly SKIP_MARKER_PATTERN='\[(skip ci|ci skip|no ci|skip actions|actions skip)\]'
+# GitHub also skips a push whose head commit message ends with this trailer.
+readonly SKIP_CHECKS_TRAILER_PATTERN='^[[:space:]]*skip-checks:[[:space:]]*true[[:space:]]*$'
 
 started_from="$1"
 branch="$2"
@@ -45,7 +47,11 @@ fi
 while read -r commit; do
   subject="$(git log -1 --format=%s "${commit}")"
   [[ "${subject}" == "${BUMP_SUBJECT_PREFIX}"* ]] && continue
-  if git log -1 --format=%B "${commit}" | grep -Eiq "${SKIP_MARKER_PATTERN}"; then
+  # Captured first: grep -q exits early, and under pipefail the writer's
+  # SIGPIPE on a long message would read as "no marker".
+  message="$(git log -1 --format=%B "${commit}")"
+  if grep -Eiq "${SKIP_MARKER_PATTERN}" <<<"${message}" ||
+    grep -Eiq "${SKIP_CHECKS_TRAILER_PATTERN}" <<<"${message}"; then
     exit 0
   fi
   exit "${EXIT_SUPERSEDED}"

@@ -4,11 +4,9 @@
 # a script that sources it and then runs another that does, in the same shell,
 # would otherwise trip over `readonly`.
 
-if [[ -n "${EXIT_CODES_LOADED:-}" ]]; then
+if [[ -n "${EXIT_FAILURE:-}" && -n "${EXIT_SUPERSEDED:-}" ]]; then
   return 0
 fi
-# shellcheck disable=SC2034  # Read by the guard above on the next source.
-readonly EXIT_CODES_LOADED=1
 
 # shellcheck disable=SC2034  # Read by the scripts and workflow steps that source this.
 readonly EXIT_FAILURE=1
