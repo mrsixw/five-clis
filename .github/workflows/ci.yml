@@ -93,7 +93,7 @@ jobs:
         with:
           version: "latest"
 
-      # Runs against the artifact the build job produced, not a fresh build,
+      # Runs against the artefact the build job produced, not a fresh build,
       # so the bits under test are the bits that ship.
       - name: Download binary
         uses: actions/download-artifact@v8
@@ -101,7 +101,7 @@ jobs:
           name: five-clis
           path: dist
 
-      # Artifacts travel as zips, which do not preserve the executable bit.
+      # Artefacts travel as zips, which do not preserve the executable bit.
       - name: Restore the executable bit
         run: chmod +x dist/five-clis
 

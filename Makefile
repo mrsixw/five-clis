@@ -46,7 +46,7 @@ e2e: build
 	FIVE_CLIS_E2E_REQUIRE=1 uv run pytest -v -m e2e tests/e2e
 
 # CI variant: deliberately does NOT depend on build, so it runs against the
-# artifact downloaded from the build job — the same bits the release ships.
+# artefact downloaded from the build job — the same bits the release ships.
 # The REQUIRE flag turns "no binary" into a failure rather than a skip, so the
 # suite cannot silently rot to green.
 e2e-ci: .venv
@@ -71,9 +71,10 @@ bats:
 	npx --yes bats tests/bats
 
 # Spelling, the same check CI runs. uvx fetches typos on demand; uv is already
-# this project's package manager.
+# this project's package manager. typos skips hidden directories, so .github is
+# named explicitly.
 spell:
-	uvx --from typos==$(TYPOS_VERSION) typos
+	uvx --from typos==$(TYPOS_VERSION) typos . .github
 
 format: .venv
 	uv sync --extra lint

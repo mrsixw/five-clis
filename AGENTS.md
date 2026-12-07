@@ -114,6 +114,19 @@ Three layers. Choose by what is under test, not by what is easiest to write.
 - `git mkver patch` does not mean "bump the patch number" — it writes whatever
   version mkver computed into `VERSION`. Never run it on a feature branch.
 
+## Spelling
+- **British English, wherever we choose the words:** prose, comments, docstrings,
+  help text, commit messages, PR text and our own identifiers (`colour`,
+  `behaviour`, `honour`, `initialise`, `artefact`). It is part of the project's
+  character, along with the burgers.
+- **Names someone else chose keep their spelling:** the `NO_COLOR` variable and
+  the `--no-color` alias from no-color.org, Click's `color=` argument, the HTTP
+  `Authorization` header. Where both spellings are offered, the British one is
+  primary: `--no-colour` is the flag, `--no-color` its alias.
+- `make spell` enforces this: `typos` runs with `locale = "en-gb"` in
+  `pyproject.toml`. A new name that someone else chose goes in its
+  `extend-ignore-re` list, with a comment saying whose name it is.
+
 ## Code Quality
 - **Before every commit:** `make format && make lint && make test`
 - stdout for data; stderr for progress/warnings/errors
