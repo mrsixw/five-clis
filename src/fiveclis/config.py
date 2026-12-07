@@ -1,3 +1,4 @@
+import math
 import re
 import sys
 from datetime import datetime
@@ -18,10 +19,34 @@ from .xdg import get_config_dir, get_config_paths
 
 __all__ = [
     "load_config",
+    "misplaced_settings",
     "show_config",
     "update_config",
     "write_default_config",
 ]
+
+#: One part of a TOML key: bare, "basic" or 'literal'. Quoted parts may hold
+#: any of ``] [ = ,``.
+_KEY_PART = r"""(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')"""
+#: A TOML table header, such as ``[server]`` or ``[[a."b.c"]]``. Everything
+#: after the first one belongs to a table, so top-level options must be added
+#: above it.
+_TABLE_HEADER = re.compile(
+    rf"^\s*\[\[?\s*{_KEY_PART}(?:\s*\.\s*{_KEY_PART})*\s*\]\]?\s*(?:#.*)?$"
+)
+#: Where in the file to put the options when no better place is safe: the very
+#: top, which is always top level and outside any string or array.
+_TOP_OF_FILE = 0
+#: Quote characters that open a multi-line string when tripled.
+_TRIPLE = 3
+#: Quotes a multi-line string may hold just before its closing delimiter.
+_MAX_EXTRA_QUOTES = 2
+#: A commented-out ``key =`` line; it is an option if the key is a known one.
+_COMMENTED_KEY = re.compile(r"""^#\s*([A-Za-z0-9_-]+|"[^"]*"|'[^']*')\s*=""")
+#: A section heading in the template, such as ``# ----- Display -----``.
+_SECTION_HEADING = re.compile(r"^# [-=]{5,}")
+#: The line ``config update`` writes above the options it adds.
+_ADDED_SEPARATOR = re.compile(r"^# --- Added by config update \(")
 
 _DEFAULT_CONFIG_CONTENT = """\
 # five-clis configuration file
@@ -115,6 +140,267 @@ def load_config(config_path: str | None = None) -> dict:
     return {}
 
 
+def _template_options() -> set[str]:
+    """Every top-level option the template offers."""
+    return {key for key, _block in _extract_option_blocks(_DEFAULT_CONFIG_CONTENT)}
+
+
+def misplaced_settings(cfg: dict) -> list[tuple[str, str]]:
+    """Top-level options that TOML has read as part of a table.
+
+    Returns ``(table, key)`` for each one, the table named as it is written
+    in its header. A key written after a ``[name]`` or ``[[name]]`` header
+    belongs to that table, so an option added below one is ignored.
+    """
+    options = _template_options()
+    found: list[tuple[str, str]] = []
+
+    def walk(table: dict, path: tuple[str, ...]) -> None:
+        for key, value in table.items():
+            # Whatever its value: a list or inline table is ignored there too.
+            if path and key in options:
+                found.append((".".join(path), key))
+            if isinstance(value, dict):
+                walk(value, (*path, key))
+            elif isinstance(value, list):
+                # An array of tables, [[name]]: each entry is a table too.
+                for entry in value:
+                    if isinstance(entry, dict):
+                        walk(entry, (*path, key))
+
+    walk(cfg, ())
+    # An array of tables repeats its entries, and so would the warning.
+    return list(dict.fromkeys(found))
+
+
+def _commented_option(line: str) -> bool:
+    """Whether *line* is a commented-out top-level option."""
+    match = _COMMENTED_KEY.match(line)
+    if match is None:
+        return False
+    key = match.group(1).strip("\"'")
+    return key in _template_options()
+
+
+def _table_comment(line: str) -> bool:
+    """Whether *line* could be a comment about the table below it.
+
+    A commented-out option, or the line an update writes, is not: it belongs
+    with the option block above.
+    """
+    return (
+        line.lstrip().startswith("#")
+        and not _commented_option(line)
+        and not _SECTION_HEADING.match(line)
+        and not _ADDED_SEPARATOR.match(line)
+    )
+
+
+class _ConfigUpdateError(ValueError):
+    """Raised when options cannot be added to a config file safely."""
+
+
+def _split_lines(content: str) -> list[str]:
+    """Split *content* at TOML newlines only, keeping each line's ending.
+
+    ``str.splitlines`` also splits at U+2028, U+2029 and U+0085, which TOML
+    allows inside a string, so it must not be used here.
+    """
+    return [line for line in re.split(r"(?<=\n)", content) if line]
+
+
+def _plain_lines(lines: list[str]) -> list[bool]:
+    """Per line: does it start outside every string and array?
+
+    Only such a line can be a table header, a comment, or a key of its own;
+    a line that starts inside a multi-line string or array is data.
+    """
+    closer: str | None = None  # the delimiter of the multi-line string we are in
+    depth = 0  # how many [ or { are open, outside strings and comments
+    plain: list[bool] = []
+    for line in lines:
+        plain.append(closer is None and depth == 0)
+        closer, depth = _scan_line(line, closer, depth)
+    return plain
+
+
+def _first_table(lines: list[str], plain: list[bool]) -> int | None:
+    """Index of the first table header, or None."""
+    return next(
+        (i for i, line in enumerate(lines) if plain[i] and _TABLE_HEADER.match(line)),
+        None,
+    )
+
+
+def _scan_line(line: str, closer: str | None, depth: int) -> tuple[str | None, int]:
+    """The open multi-line string delimiter and bracket depth after *line*."""
+    pos = 0
+    while pos < len(line):
+        if closer is not None:
+            end = _closing_end(line, pos, closer)
+            if end is None:
+                return closer, depth
+            pos = end
+            closer = None
+            continue
+        char = line[pos]
+        if char == "#":
+            break
+        if char in "\"'":
+            if line.startswith(char * _TRIPLE, pos):
+                closer = char * _TRIPLE
+                pos += _TRIPLE
+                continue
+            pos = _skip_single_line_string(line, pos)
+            continue
+        if char in "[{":
+            depth += 1
+        elif char in "]}":
+            depth = max(depth - 1, 0)
+        pos += 1
+    return closer, depth
+
+
+def _closing_end(line: str, start: int, closer: str) -> int | None:
+    """Position just past the *closer* that ends a multi-line string, if any.
+
+    A basic string's backslash escapes the next character, so an escaped quote
+    does not count; a literal string has no escapes. A run of more than three
+    quotes closes the string, the extra ones (at most two) being its content.
+    """
+    quote = closer[0]
+    pos = start
+    while pos < len(line):
+        if quote == '"' and line[pos] == "\\":
+            pos += 2
+        elif line[pos] == quote:
+            run = 1
+            while pos + run < len(line) and line[pos + run] == quote:
+                run += 1
+            if run >= _TRIPLE:
+                return pos + min(run, _TRIPLE + _MAX_EXTRA_QUOTES)
+            pos += run
+        else:
+            pos += 1
+    return None
+
+
+def _skip_single_line_string(line: str, start: int) -> int:
+    """Position just past the one-line string that starts at *start*."""
+    quote = line[start]
+    pos = start + 1
+    while pos < len(line) and line[pos] != quote:
+        # Only basic strings have escapes; a literal string takes every char.
+        pos += 2 if quote == '"' and line[pos] == "\\" else 1
+    return pos + 1
+
+
+def _preferred_line(lines: list[str], plain: list[bool], first: int | None) -> int:
+    """The line to insert the options before, as a nicety rather than a promise.
+
+    The comment lines straight above the first table stay with it. So does the
+    nearest section heading above those, when only comments and blank lines
+    come between: the options go above it, not under a heading that is about
+    the tables. A commented-out option on the way up means the heading
+    belongs to that option's section, so the options stay below it. With no
+    table, the end of the file. Lines inside a string or array are never
+    walked over. The result is checked by :func:`_place_options`.
+    """
+    if first is None:
+        return len(lines)
+    at = first
+    while at and plain[at - 1] and _table_comment(lines[at - 1]):
+        at -= 1
+    above = at
+    while above:
+        line = lines[above - 1]
+        if not plain[above - 1]:
+            break
+        if line.strip() and not line.lstrip().startswith("#"):
+            break
+        if _commented_option(line) or _ADDED_SEPARATOR.match(line):
+            break
+        above -= 1
+        if _SECTION_HEADING.match(line):
+            at = above
+            break
+    return at
+
+
+def _splice(lines: list[str], at: int, addition: str) -> str:
+    """*lines* with *addition* inserted before line *at*."""
+    head = "".join(lines[:at])
+    if at >= len(lines):
+        if head and not head.endswith("\n"):
+            head += "\n"
+        return f"{head}\n{addition}" if head else addition
+    return f"{head}{addition}\n{''.join(lines[at:])}"
+
+
+def _same_data(left: object, right: object) -> bool:
+    """Whether two parsed TOML values are equal, a NaN equalling a NaN."""
+    if isinstance(left, float) and isinstance(right, float):
+        return left == right or (math.isnan(left) and math.isnan(right))
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(
+            _same_data(left[key], right[key]) for key in left
+        )
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(map(_same_data, left, right))
+    return bool(left == right)
+
+
+def _activate(block: str) -> str:
+    """*block* with its final ``# key = value`` line uncommented."""
+    *comments, option = block.split("\n")
+    return "\n".join([*comments, option.removeprefix("# ")])
+
+
+def _place_options(
+    content: str,
+    blocks: list[tuple[str, str]],
+    separator: str,
+    at: int | None = None,
+) -> str:
+    """*content* with the option *blocks* added, verified before it is returned.
+
+    The scanner only picks a preferred spot (*at* overrides it). Whatever spot
+    is tried is checked with the TOML parser itself: everything added is a
+    comment, so the data must be unchanged; and with the added options
+    uncommented, each must be a top-level key holding its template value. If
+    the preferred spot fails, the very top of the file is tried, and checked
+    the same way. Raises :class:`_ConfigUpdateError` when neither is safe, so a
+    file the check rejected is never written.
+    """
+    try:
+        before = tomllib.loads(content)
+    except tomllib.TOMLDecodeError as exc:
+        raise _ConfigUpdateError(f"the file is not valid TOML: {exc}") from exc
+    expected = {
+        key: tomllib.loads(_activate(block).rsplit("\n", 1)[-1])[key]
+        for key, block in blocks
+    }
+    addition = f"{separator}\n" + "".join(f"\n{block}\n" for _k, block in blocks)
+    active = f"{separator}\n" + "".join(
+        f"\n{_activate(block)}\n" for _k, block in blocks
+    )
+
+    lines = _split_lines(content)
+    if at is None:
+        plain = _plain_lines(lines)
+        at = _preferred_line(lines, plain, _first_table(lines, plain))
+    for line_no in dict.fromkeys([at, _TOP_OF_FILE]):
+        candidate = _splice(lines, line_no, addition)
+        try:
+            unchanged = _same_data(tomllib.loads(candidate), before)
+            activated = tomllib.loads(_splice(lines, line_no, active))
+        except tomllib.TOMLDecodeError:
+            continue
+        if unchanged and _same_data(activated, {**before, **expected}):
+            return candidate
+    raise _ConfigUpdateError("could not find a safe place for the new options")
+
+
 def write_default_config() -> Path:
     """Write the default config to the XDG config directory.
 
@@ -177,12 +463,13 @@ def _extract_option_blocks(content: str) -> list[tuple[str, str]]:
 
 def _key_present_in_file(key: str, content: str) -> bool:
     """Return True if *key* appears as an active or commented option."""
-    pattern = rf"^#?\s*{re.escape(key)}\s*="
+    spellings = "|".join(re.escape(form) for form in (key, f'"{key}"', f"'{key}'"))
+    pattern = rf"^#?\s*(?:{spellings})\s*="
     return bool(re.search(pattern, content, re.MULTILINE))
 
 
 def update_config(config_path: str | None = None) -> bool:
-    """Append any missing options to the existing config file.
+    """Add any missing options to the existing config file, above its tables.
 
     Resolves the config file using the same priority order as load_config().
     Creates a timestamped backup before making any changes. Returns True on
@@ -214,11 +501,34 @@ def update_config(config_path: str | None = None) -> bool:
         click.echo(click.style(f"Error reading config: {exc}", fg="red"), err=True)
         return False
 
+    # A file that does not parse is never "up to date", and cannot be updated.
+    try:
+        parsed = tomllib.loads(existing_content)
+    except tomllib.TOMLDecodeError as exc:
+        click.echo(
+            click.style(
+                f"Error: the file is not valid TOML: {exc}. "
+                "Nothing was changed; fix it first.",
+                fg="red",
+            ),
+            err=True,
+        )
+        return False
+
     option_blocks = _extract_option_blocks(_DEFAULT_CONFIG_CONTENT)
+    # Only the part above the first table, and only lines outside any string
+    # or array: a key inside a table is not the top-level option, so it must
+    # not stop the option being added.
+    existing_lines = _split_lines(existing_content)
+    plain = _plain_lines(existing_lines)
+    first_table = _first_table(existing_lines, plain)
+    top_level = "".join(
+        line for line, is_plain in zip(existing_lines[:first_table], plain) if is_plain
+    )
     missing = [
         (key, block)
         for key, block in option_blocks
-        if not _key_present_in_file(key, existing_content)
+        if key not in parsed and not _key_present_in_file(key, top_level)
     ]
 
     if not missing:
@@ -226,6 +536,30 @@ def update_config(config_path: str | None = None) -> bool:
             click.style("✅ Config is already up to date.", fg="green"), err=True
         )
         return True
+
+    try:
+        _version = pkg_version(APP_NAME)
+    except PackageNotFoundError:
+        _version = "unknown"
+
+    readable_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    separator = (
+        f"# --- Added by config update (five-clis v{_version}) on {readable_ts} ---"
+    )
+
+    # Above the first table: an option added after a [name] header would
+    # belong to that table, and have no effect when uncommented.
+    try:
+        new_content = _place_options(existing_content, missing, separator)
+    except _ConfigUpdateError as exc:
+        click.echo(
+            click.style(
+                f"Error: {exc}. Nothing was changed; add the options by hand.",
+                fg="red",
+            ),
+            err=True,
+        )
+        return False
 
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     backup_path = existing_path.parent / (existing_path.name + f".bak.{timestamp}")
@@ -238,23 +572,6 @@ def update_config(config_path: str | None = None) -> bool:
         click.echo(click.style(f"Error writing backup: {exc}", fg="red"), err=True)
         return False
     click.echo(f"💾 Backup saved to {backup_path}", err=True)
-
-    try:
-        _version = pkg_version(APP_NAME)
-    except PackageNotFoundError:
-        _version = "unknown"
-
-    readable_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    separator = (
-        f"# --- Added by config update (five-clis v{_version}) on {readable_ts} ---"
-    )
-
-    new_content = existing_content
-    if not new_content.endswith("\n"):
-        new_content += "\n"
-    new_content += f"\n{separator}\n"
-    for _key, block in missing:
-        new_content += f"\n{block}\n"
 
     try:
         atomic_write_text(existing_path, new_content)
