@@ -7,7 +7,7 @@ from freezegun import freeze_time
 from fiveclis import cli as cli_mod
 from fiveclis import ui as ui_mod
 from fiveclis.cli import main
-from fiveclis.constants import NO_COLOR_ENVVAR
+from fiveclis.constants import NO_COLOUR_ENVVAR
 
 
 def _invoke(*args, **kwargs):
@@ -559,25 +559,27 @@ def clean_colour_env(monkeypatch):
 
 
 @pytest.mark.parametrize("value", ["1", "0", "false", "x"])
-def test_no_color_env_any_non_empty_value_disables_colour(
+def test_standard_no_colour_env_any_non_empty_value_disables_colour(
     monkeypatch, quiet_updates, clean_colour_env, value
 ):
-    monkeypatch.setenv(NO_COLOR_ENVVAR, value)
+    monkeypatch.setenv(NO_COLOUR_ENVVAR, value)
     result = CliRunner().invoke(main, RAINBOW_GREET, color=True)
     assert result.exit_code == 0, result.output
     assert "\033[" not in result.output, f"{value!r} should disable colour"
 
 
-def test_no_color_env_empty_leaves_colour_enabled(
+def test_standard_no_colour_env_empty_leaves_colour_enabled(
     monkeypatch, quiet_updates, clean_colour_env
 ):
-    monkeypatch.setenv(NO_COLOR_ENVVAR, "")
+    monkeypatch.setenv(NO_COLOUR_ENVVAR, "")
     result = CliRunner().invoke(main, RAINBOW_GREET, color=True)
     assert result.exit_code == 0
     assert "\033[" in result.output
 
 
-def test_no_color_env_unset_leaves_colour_enabled(quiet_updates, clean_colour_env):
+def test_standard_no_colour_env_unset_leaves_colour_enabled(
+    quiet_updates, clean_colour_env
+):
     result = CliRunner().invoke(main, RAINBOW_GREET, color=True)
     assert result.exit_code == 0
     assert "\033[" in result.output
@@ -594,7 +596,7 @@ def test_help_lists_both_spellings_and_the_standard_variable():
     result = _invoke("--help")
     assert "--no-colour" in result.output
     assert "--no-color" in result.output
-    assert NO_COLOR_ENVVAR in result.output
+    assert NO_COLOUR_ENVVAR in result.output
 
 
 @pytest.mark.parametrize("via", ["flag", "NO_COLOR", "FIVE_CLIS_NO_COLOUR"])
@@ -618,7 +620,7 @@ def test_update_command_keeps_colour_by_default(monkeypatch, clean_colour_env):
 
 
 @pytest.mark.parametrize(
-    "var", ["FIVE_CLIS_NO_UPDATE_CHECK", "FIVE_CLIS_NO_COLOUR", NO_COLOR_ENVVAR]
+    "var", ["FIVE_CLIS_NO_UPDATE_CHECK", "FIVE_CLIS_NO_COLOUR", NO_COLOUR_ENVVAR]
 )
 def test_unparsable_env_value_never_aborts_the_run(monkeypatch, quiet_updates, var):
     # The regression: Click's envvar= on a flag rejected unrecognised values,

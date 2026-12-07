@@ -26,7 +26,7 @@ __all__ = [
     "HOLI_RAINBOW",
     "LOG_FILENAME",
     "MID_AUTUMN",
-    "NO_COLOR_ENVVAR",
+    "NO_COLOUR_ENVVAR",
     "PASSOVER_START",
     "PRIDE_RAINBOW",
     "RELEASE_ASSET_URL",
@@ -50,7 +50,7 @@ ENVVAR_PREFIX = "FIVE_CLIS"
 
 #: The cross-tool standard (https://no-color.org). Deliberately not derived
 #: from ``ENVVAR_PREFIX``: the name is the same in every CLI.
-NO_COLOR_ENVVAR = "NO_COLOR"
+NO_COLOUR_ENVVAR = "NO_COLOR"
 
 LOG_FILENAME = f"{APP_NAME}.log"
 

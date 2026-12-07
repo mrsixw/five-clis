@@ -28,7 +28,7 @@ from .constants import (
     BINARY_NAME,
     DEFAULT_CACHE_TTL,
     ENVVAR_PREFIX,
-    NO_COLOR_ENVVAR,
+    NO_COLOUR_ENVVAR,
 )
 from .logger import configure as configure_logging
 from .settings import Settings
@@ -126,7 +126,7 @@ def resolve_option(flag_value, cfg: dict, key: str, default):
     # the callback instead — see env_flag_is_set.
     help=(
         "Disable all ANSI colour output."
-        f" Also honoured via {NO_COLOR_ENVVAR} or {ENVVAR_PREFIX}_NO_COLOUR,"
+        f" Also honoured via {NO_COLOUR_ENVVAR} or {ENVVAR_PREFIX}_NO_COLOUR,"
         " set to any non-empty value."
     ),
 )
@@ -214,7 +214,7 @@ def main(
     # one of them switching it off is enough and none can switch it back on.
     no_colour = (
         no_colour
-        or env_flag_is_set(NO_COLOR_ENVVAR)
+        or env_flag_is_set(NO_COLOUR_ENVVAR)
         or env_flag_is_set(f"{ENVVAR_PREFIX}_NO_COLOUR")
     )
     ctx.meta[_COLOUR_META_KEY] = not no_colour
