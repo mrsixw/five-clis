@@ -81,12 +81,19 @@ target-version = "py311"
 select = ["E", "F", "I"]
 
 # British English (see AGENTS.md, "Spelling"). The patterns below are names
-# someone else chose, which keep their own spelling.
+# someone else chose, which keep their own spelling. Each is anchored to the
+# context it appears in, so a `--color=` flag or a `color=` shell variable of
+# our own is still caught.
 [tool.typos.default]
 locale = "en-gb"
 extend-ignore-re = [
-    "\\bcolor=",          # Click's keyword argument
-    "\\bno-color\\b",     # the --no-color alias and no-color.org
-    "\\bNO_COLOR\\b",     # the no-color.org environment variable
-    "[\"`]Authorization[\"`]",  # the HTTP header
+    # Click's keyword argument, after `(`, `,` or a backtick, or indented on
+    # its own line.
+    "(?:[(,`]\\s*|\\n\\s+)color=",
+    # The --no-color alias and the no-color.org site.
+    "(?:--no-color\\b|\\bno-color\\.org\\b)",
+    # The no-color.org environment variable.
+    "\\bNO_COLOR\\b",
+    # The HTTP header, quoted or followed by its colon.
+    "['\"`]Authorization['\"`:]",
 ]

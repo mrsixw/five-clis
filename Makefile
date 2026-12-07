@@ -71,9 +71,10 @@ bats:
 	npx --yes bats tests/bats
 
 # Spelling, the same check CI runs. uvx fetches typos on demand; uv is already
-# this project's package manager.
+# this project's package manager. typos skips hidden directories, so .github is
+# named explicitly.
 spell:
-	uvx --from typos==$(TYPOS_VERSION) typos
+	uvx --from typos==$(TYPOS_VERSION) typos . .github
 
 format: .venv
 	uv sync --extra lint
