@@ -15,8 +15,8 @@ setup() {
   # A git stub with knobs: whether the tag exists, what branch HEAD is on, and
   # how the push goes. GIT_PUSH_OUTPUT is what `git push --porcelain` prints;
   # GIT_PUSH_FAILS makes it exit non-zero after printing it. The supersede
-  # question is answered by the real release_superseded.sh, which the stub
-  # answers as far as a fetch: GIT_FETCH_FAILS makes that fail.
+  # question is answered by the real release_superseded.sh, whose fetch this
+  # stub always fails, so the stubbed tests can only reach "cannot tell".
   stub git <<'STUB'
 case "$1" in
   rev-parse)
@@ -246,6 +246,20 @@ release() {
 
   [ "$status" -eq "${EXIT_SUPERSEDED}" ]
   assert_output_contains "gained a newer commit"
+}
+
+@test "real git: stands down on a non-fast-forward rejection too" {
+  # With the newer commit already fetched, git reports non-fast-forward
+  # rather than fetch first. Both are the race.
+  real_git_setup
+  land "Merge pull request #2 from someone/branch"
+  git -C "${WORK}" fetch --quiet origin
+
+  release
+
+  [ "$status" -eq "${EXIT_SUPERSEDED}" ]
+  assert_output_contains "(non-fast-forward)"
+  refute_output_contains "(fetch first)"
 }
 
 @test "real git: fails, not stands down, when the only commit on top is a bump" {

@@ -111,6 +111,28 @@ check() {
   [ "$status" -eq 0 ]
 }
 
+@test "recognises a skip-checks trailer, in either spelling" {
+  local trailer
+  for trailer in "skip-checks: true" "Skip-Checks:true"; do
+    land "$(printf 'docs: tweak\n\n\n%s' "${trailer}")"
+    check
+    [ "$status" -eq 0 ] || {
+      printf 'trailer not recognised: %s\n' "${trailer}" >&2
+      return 1
+    }
+  done
+}
+
+@test "finds the marker in the subject of a message over 64 KiB" {
+  # grep -q stops reading early; a pipe from git would then die of SIGPIPE.
+  local body_bytes=70000
+  land "$(printf 'docs: tweak [skip ci]\n\n'; head -c "${body_bytes}" /dev/zero | tr '\0' 'x')"
+
+  check
+
+  [ "$status" -eq 0 ]
+}
+
 @test "is superseded when an older commit has the marker but the newest does not" {
   land "docs: tweak [skip ci]"
   land "feat: a real change"
