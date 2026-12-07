@@ -10,6 +10,8 @@ MAN_DIR="${HOME}/.local/share/man/man1"
 BASH_COMPLETION_DIR="${HOME}/.local/share/bash-completion/completions"
 ZSH_COMPLETION_DIR="${HOME}/.local/share/zsh/site-functions"
 FISH_COMPLETION_DIR="${HOME}/.config/fish/completions"
+# Keep in step with requires-python in pyproject.toml; a bats test checks it.
+readonly MIN_PYTHON_VERSION="3.11"
 
 BOLD="\033[1m"
 GREEN="\033[32m"
@@ -19,17 +21,74 @@ RESET="\033[0m"
 
 echo -e "${BOLD}${BLUE}🍔 Firing up five-clis...${RESET}"
 
+# How to get Python, worded for the platform actually running this. A macOS
+# user told to run apt-get has been pointed somewhere their machine cannot
+# follow, which is worse than offering nothing: it reads like the installer
+# knows, and it does not. No version is pinned in the suggestion so the floor
+# above stays the single place the requirement is written down.
+python_install_hint() {
+    case "$(uname -s 2>/dev/null)" in
+        Darwin)
+            printf 'Install it with: brew install python'
+            ;;
+        Linux)
+            if command -v apt-get >/dev/null 2>&1; then
+                printf 'Install it with: sudo apt-get install python3'
+            elif command -v dnf >/dev/null 2>&1; then
+                printf 'Install it with: sudo dnf install python3'
+            elif command -v yum >/dev/null 2>&1; then
+                printf 'Install it with: sudo yum install python3'
+            else
+                printf "Install python3 with your distribution's package manager."
+            fi
+            ;;
+        *)
+            printf 'Download Python from https://www.python.org/downloads/'
+            ;;
+    esac
+}
+
+# The binary is a Python zipapp, so python3 must be on PATH at runtime and
+# recent enough to run it. Check before downloading: otherwise the install
+# reports success, leaves a binary on PATH, and the first sign of trouble is a
+# bare "env: python3: No such file or directory" — or, on an old interpreter, a
+# SyntaxError from inside the zipapp. Neither names the real problem.
+if ! command -v python3 >/dev/null 2>&1; then
+    echo -e "${BOLD}\033[31m❌ ${BINARY_NAME} needs Python ${MIN_PYTHON_VERSION} or newer, but python3 was not found.${RESET}"
+    echo -e "   $(python_install_hint)"
+    echo -e "   Then re-run this installer."
+    exit 1
+fi
+if ! python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= tuple(map(int, sys.argv[1].split("."))) else 1)' "${MIN_PYTHON_VERSION}" >/dev/null 2>&1; then
+    echo -e "${BOLD}\033[31m❌ ${BINARY_NAME} needs Python ${MIN_PYTHON_VERSION} or newer, but found: $(python3 --version 2>&1).${RESET}"
+    echo -e "   $(python_install_hint)"
+    echo -e "   Then re-run this installer."
+    exit 1
+fi
+
 echo -e "${YELLOW}Finding the latest version...${RESET}"
 RELEASE_BASE_URL="https://github.com/${REPO}/releases/latest/download"
 
 echo -e "${GREEN}Found latest release! Downloading...${RESET}"
 mkdir -p "${INSTALL_DIR}"
 
-if ! curl -sfL "${RELEASE_BASE_URL}/${BINARY_NAME}" -o "${EXECUTABLE_PATH}"; then
-    echo -e "${BOLD}\033[31m❌ Failed to download binary.${RESET}"
+# -f so a 404 is a failure rather than an error page written to disk. Download
+# to a temporary name and move it into place only once it is complete: curl
+# opens its output before it knows the request succeeded, so downloading onto
+# EXECUTABLE_PATH would leave a junk file on failure, and deleting that junk
+# would delete the working copy a failed upgrade is supposed to leave alone.
+DOWNLOAD_PATH="${EXECUTABLE_PATH}.tmp.$$"
+# set -e would otherwise leave the temporary file behind if chmod or mv fails
+# after a successful download. Neutralised once the move has happened.
+trap 'rm -f "${DOWNLOAD_PATH}"' EXIT
+if ! curl -sfL "${RELEASE_BASE_URL}/${BINARY_NAME}" -o "${DOWNLOAD_PATH}"; then
+    rm -f "${DOWNLOAD_PATH}"
+    echo -e "${BOLD}\033[31m❌ Failed to download binary from ${RELEASE_BASE_URL}/${BINARY_NAME}.${RESET}"
     exit 1
 fi
-chmod +x "${EXECUTABLE_PATH}"
+chmod +x "${DOWNLOAD_PATH}"
+mv -f "${DOWNLOAD_PATH}" "${EXECUTABLE_PATH}"
+trap - EXIT
 echo -e "${BOLD}${GREEN}✅ Installed ${BINARY_NAME} to ${EXECUTABLE_PATH}!${RESET}"
 
 echo -ne "${BLUE}Installed version: ${RESET}"
@@ -41,7 +100,9 @@ echo -e "${YELLOW}Initialising default configuration...${RESET}"
 
 echo -e "${YELLOW}Installing man page...${RESET}"
 mkdir -p "${MAN_DIR}"
+MAN_INSTALLED=0
 if curl -sfL "${RELEASE_BASE_URL}/five-clis.1.gz" -o "${MAN_DIR}/five-clis.1.gz"; then
+    MAN_INSTALLED=1
     echo -e "${GREEN}📖 Man page installed. Run: ${BOLD}man five-clis${RESET}"
 else
     echo -e "${YELLOW}⚠️  Could not install man page (non-fatal).${RESET}"
@@ -109,6 +170,33 @@ if [[ ":$PATH:" != *":${INSTALL_DIR}:"* ]]; then
     echo -e "\n${BOLD}${YELLOW}⚠️  Warning: ${INSTALL_DIR} is not in your PATH.${RESET}"
     echo -e "Add this to your ~/.bashrc or ~/.zshrc:"
     echo -e "  ${BOLD}export PATH=\"${INSTALL_DIR}:\$PATH\"${RESET}"
+fi
+
+# Same for the man page: installing it is not the same as man finding it. Only
+# worth saying when the page actually landed. Print only, like the rest: this
+# script never edits rc files on the user's behalf.
+# Print man's search path, one directory per line, or nothing when it cannot be
+# found out. `manpath` is the portable query: macOS's man has no --path (it
+# rejects the flag and prints nothing) while man-db Linux has both. Never guess:
+# empty output means "cannot tell", and the caller must not warn on it.
+man_search_dirs() {
+    local found=""
+    if command -v manpath >/dev/null 2>&1; then
+        found="$(manpath 2>/dev/null)" || found=""
+    fi
+    if [ -z "${found}" ]; then
+        found="$(man --path 2>/dev/null)" || found=""
+    fi
+    printf '%s' "${found}" | tr ':' '\n'
+}
+
+MAN_SEARCH_DIRS="$(man_search_dirs)"
+if [ "${MAN_INSTALLED}" -eq 1 ] \
+    && [ -n "${MAN_SEARCH_DIRS}" ] \
+    && ! printf '%s\n' "${MAN_SEARCH_DIRS}" | grep -qxF "${MAN_DIR%/man1}"; then
+    echo -e "\n${BOLD}${YELLOW}⚠️  Warning: ${MAN_DIR} is not in your MANPATH.${RESET}"
+    echo -e "To use ${BOLD}man ${BINARY_NAME}${RESET}, add this to your ~/.bashrc or ~/.zshrc:"
+    echo -e "  ${BOLD}export MANPATH=\"${MAN_DIR%/man1}:\${MANPATH}\"${RESET}"
 fi
 
 # Resolve a path to its real location, following symlinked directories, so a

@@ -23,6 +23,12 @@ Verify everything works before you change anything:
 make format && make lint && make test
 ```
 
+> **Installing a released binary instead?** The `install.sh` one-liner needs
+> `python3` 3.11 or newer on your `PATH` (the binary is a Python zipapp). It
+> checks this before downloading and tells you how to install Python if it is
+> missing. If `~/.local/share/man` is not on your `MANPATH` it prints the
+> `export MANPATH=...` line to add, so that `man <your-cli>` works.
+
 ## 3. Rename the package
 
 Run the interactive rename script — it handles all find/replace, renames the source
