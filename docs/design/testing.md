@@ -28,7 +28,7 @@ for real: the network, the clock, the process boundary.
 - Genuinely separate stdout and stderr. `CliRunner` merges them, so the
   stream-discipline rule in `AGENTS.md` is otherwise unenforceable by any test.
 - The **shiv zipapp itself** — packaging, the `utils/preamble.py` version guard,
-  the console entry point. Without this layer, `make build` produces an artifact
+  the console entry point. Without this layer, `make build` produces an artefact
   that nothing then runs before `release` ships it.
 - Real files on disk, at the real XDG paths.
 - Completion scripts that are actually clean enough to `eval`.
@@ -79,7 +79,7 @@ pulled in. Rewrite it as named imports and every scenario loses its steps.
 ```bash
 make test      # unit + CLI. Fast. e2e is excluded by default.
 make e2e       # builds the binary, then runs tests/e2e against it
-make e2e-ci    # CI variant: uses the already-built artifact, fails not skips
+make e2e-ci    # CI variant: uses the already-built artefact, fails not skips
 ```
 
 `make test` stays fast because `addopts = "-m 'not e2e'"` in `pyproject.toml`.
@@ -112,12 +112,12 @@ it on a token, so the offline scenarios still run everywhere.
 ## CI
 
 The `e2e` job runs `needs: [build]` and `release` is gated behind it. It
-downloads the artifact the `build` job produced rather than rebuilding, so the
+downloads the artefact the `build` job produced rather than rebuilding, so the
 bits under test are the bits that ship.
 
 Two details that will otherwise cost an afternoon:
 
-- Artifacts travel as zips and **do not preserve the executable bit**, hence the
+- Artefacts travel as zips and **do not preserve the executable bit**, hence the
   `chmod +x` step.
 - `pytest` is pinned below 10. pytest-bdd 8.1.0 calls APIs pytest 9 flags as
   `PytestRemovedIn10Warning`; on pytest 10 the suite would stop collecting, and

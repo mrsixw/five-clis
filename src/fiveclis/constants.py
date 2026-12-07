@@ -470,7 +470,7 @@ CAKE_RECIPES = [
         ),
         "tip": (
             "Hot coffee blooms the cocoa powder for an intensely deep chocolate "
-            "flavor without tasting like coffee!"
+            "flavour without tasting like coffee!"
         ),
     },
     {

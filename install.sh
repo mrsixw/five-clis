@@ -35,7 +35,7 @@ echo -e "${BOLD}${GREEN}✅ Installed ${BINARY_NAME} to ${EXECUTABLE_PATH}!${RES
 echo -ne "${BLUE}Installed version: ${RESET}"
 "${EXECUTABLE_PATH}" --version
 
-echo -e "${YELLOW}Initializing default configuration...${RESET}"
+echo -e "${YELLOW}Initialising default configuration...${RESET}"
 # 'config init' on current releases; fall back for pre-0.3 binaries
 "${EXECUTABLE_PATH}" config init 2>/dev/null || "${EXECUTABLE_PATH}" --init-config
 

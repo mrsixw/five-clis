@@ -79,3 +79,14 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]
+
+# British English (see AGENTS.md, "Spelling"). The patterns below are names
+# someone else chose, which keep their own spelling.
+[tool.typos.default]
+locale = "en-gb"
+extend-ignore-re = [
+    "\\bcolor=",          # Click's keyword argument
+    "\\bno-color\\b",     # the --no-color alias and no-color.org
+    "\\bNO_COLOR\\b",     # the no-color.org environment variable
+    "[\"`]Authorization[\"`]",  # the HTTP header
+]
