@@ -4,7 +4,7 @@
 
 If you see no colours, check:
 
-- Are you using `--no-colour` or `FIVE_CLIS_NO_COLOUR=1`?
+- Are you using `--no-colour` / `--no-color`, or is `NO_COLOR` or `FIVE_CLIS_NO_COLOUR` set to a non-empty value (even `0`)?
 - Does your terminal support ANSI colours?
 - Try `--theme default` explicitly.
 

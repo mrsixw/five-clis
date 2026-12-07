@@ -14,6 +14,7 @@ Click **Use this template** to scaffold a new project with everything wired up a
 | **Shell completions** | bash, zsh, fish — generated and validated in CI, activation guidance printed by the installer |
 | **Config file** | TOML config with XDG paths, `config init`, `config show` |
 | **Themes** | `default`, `dark`, `light`, `mono`, `rainbow` — plus the full seasonal colour system |
+| **No-colour support** | `--no-colour` / `--no-color`, the standard `NO_COLOR` variable, and `FIVE_CLIS_NO_COLOUR` |
 | **Seasonal colours** | Date-driven ANSI palettes: western, jewish, islamic, hindu, sikh, east-asian |
 | **Caching** | Generic TTL disk cache with atomic writes |
 | **Auto-update** | GitHub release update checker with 24h cache |
