@@ -50,6 +50,11 @@
 - `tests/test_public_api.py` enforces the first two. Tests may still reach into
   the internals of the module they test — that boundary is not policed.
 
+## Decisions and API docs
+- Read [`docs/adr/`](docs/adr/) and [`docs/design/library-roadmap.md`](docs/design/library-roadmap.md) before planning a change to the library's shape.
+- **A pull request that makes a design decision adds an ADR** in `docs/adr/`: a hard-to-reverse choice, a surprising constraint, or a material trade-off. Most pull requests need none. Never rewrite an accepted ADR; supersede it with a new one, as [`docs/adr/README.md`](docs/adr/README.md) describes.
+- **A pull request that changes a part of the library documented in [`docs/api/`](docs/api/) updates that part's page** in the same pull request, keeping its worked example runnable. A pull request that creates a new public part of the library adds its page. Pages start with `AppContext` in [issue 98](https://github.com/mrsixw/five-clis/issues/98); fixes to the CLI template before then need none.
+
 ## Agent Instruction Files
 `AGENTS.md` is the single source of truth. `CLAUDE.md`, `GEMINI.md` and
 `.github/copilot-instructions.md` are symlinks to it, so there is one file to
