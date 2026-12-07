@@ -238,13 +238,49 @@ jobs:
           uv run five-clis completions zsh | grep -q "_FIVE_CLIS_COMPLETE"
           uv run five-clis completions fish | grep -q "_FIVE_CLIS_COMPLETE"
 
-  release:
+  # Has a newer commit already reached main that will get a release run of its
+  # own? Then this run has nothing to release and skips, without ever joining
+  # the release queue below. It has no concurrency group on purpose: the release
+  # group keeps one pending job and cancels it for the next arrival, in the order
+  # runs arrive, not the order of their commits. If an older run joined that
+  # queue late it could cancel the newest run's pending release, and nothing
+  # would be released at all.
+  release-gate:
     if: "github.ref == 'refs/heads/main' && github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore: bump version')"
     runs-on: ubuntu-latest
     needs: [build, e2e, man, completions]
+    outputs:
+      superseded: ${{ steps.check.outputs.superseded }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check whether main has been superseded
+        id: check
+        run: |
+          source utils/exit_codes.sh
+          status=0
+          utils/release_superseded.sh "${{ github.sha }}" main || status=$?
+          if [[ "${status}" -eq "${EXIT_SUPERSEDED}" ]]; then
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+          elif [[ "${status}" -eq 0 ]]; then
+            echo "superseded=false" >> "$GITHUB_OUTPUT"
+          else
+            exit "${status}"
+          fi
+
+  release:
+    if: "github.ref == 'refs/heads/main' && github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore: bump version') && needs.release-gate.outputs.superseded != 'true'"
+    runs-on: ubuntu-latest
+    needs: [release-gate]
     # One release at a time, so two merges close together cannot both cut the
-    # same tag. A run still waiting when a newer one arrives is cancelled: the
-    # newer run releases its changes too.
+    # same tag. The release-gate job has already dropped every run that a newer
+    # commit supersedes, so the one waiting here is the newest. If main moves
+    # while this run is releasing, its version-bump push is refused and it
+    # stands down (see utils/bump_version_if_tag_exists.sh); the run for the
+    # newer commit releases its changes too.
     concurrency:
       group: release
       cancel-in-progress: false
