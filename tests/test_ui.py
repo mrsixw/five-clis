@@ -1,9 +1,19 @@
 import datetime
 
+import click
+import pytest
 from freezegun import freeze_time
 
 from fiveclis import ui as ui_mod
-from fiveclis.constants import BIRTHDAY_NAME, BURGER_RECIPES, CAKE_RECIPES
+from fiveclis.constants import (
+    BIRTHDAY_NAME,
+    BURGER_RECIPES,
+    CAKE_RECIPES,
+    GRADE_GREEN_BELOW,
+    GRADE_ORANGE_BELOW,
+    GRADE_YELLOW_BELOW,
+    ORANGE_256_COLOUR,
+)
 from fiveclis.ui import (
     CALENDAR_NAMES,
     CALENDARS,
@@ -267,3 +277,19 @@ def test_corrupt_holiday_gift_state_shows_the_gift_again(tmp_path):
     # Showing a gift twice beats swallowing it for a whole year.
     (tmp_path / "birthday_gift.json").write_text("{not json")
     assert not has_shown_holiday_gift("birthday", datetime.date(2026, 1, 8), tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("number", "fg"),
+    [
+        (GRADE_GREEN_BELOW - 1, "green"),
+        (GRADE_GREEN_BELOW, "yellow"),
+        (GRADE_YELLOW_BELOW - 1, "yellow"),
+        (GRADE_YELLOW_BELOW, ORANGE_256_COLOUR),
+        (GRADE_ORANGE_BELOW - 1, ORANGE_256_COLOUR),
+        (GRADE_ORANGE_BELOW, "red"),
+    ],
+)
+def test_colour_grade_number_changes_colour_at_each_threshold(number, fg):
+    expected = click.style(str(number), fg=fg, bold=True)
+    assert ui_mod.colour_grade_number(number) == expected

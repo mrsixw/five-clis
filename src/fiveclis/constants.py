@@ -27,6 +27,9 @@ __all__ = [
     "ENVVAR_PREFIX",
     "EXECUTABLE_MODE",
     "ExitCode",
+    "GRADE_GREEN_BELOW",
+    "GRADE_ORANGE_BELOW",
+    "GRADE_YELLOW_BELOW",
     "HANUKKAH_START",
     "HOLI_DATES",
     "HOLI_RAINBOW",
@@ -37,6 +40,7 @@ __all__ = [
     "PASSOVER_START",
     "PRIDE_RAINBOW",
     "RELEASE_ASSET_URL",
+    "RELEASE_SUMMARY_MAX_BULLETS",
     "RELEASE_SUMMARY_MAX_CHARS",
     "ROSH_HASHANAH",
     "SEASONAL_PALETTES",
@@ -91,6 +95,8 @@ DOWNLOAD_CHUNK_SIZE = 64 * 1024
 EXECUTABLE_MODE = 0o755
 #: The most characters of a release body shown as the update summary.
 RELEASE_SUMMARY_MAX_CHARS = 200
+#: The most bullet points of a release body shown as the update summary.
+RELEASE_SUMMARY_MAX_BULLETS = 3
 
 # ── Cache configuration ────────────────────────────────────────────────────
 
@@ -101,6 +107,12 @@ TTL_SUFFIX_MAP = {"s": 1, "m": 60, "h": 3600}
 
 #: The 256-colour palette index for orange, which the 16 basic colours lack.
 ORANGE_256_COLOUR = 208
+#: Numbers below this grade green in ``colour_grade_number``.
+GRADE_GREEN_BELOW = 10
+#: Numbers below this (and not below the green limit) grade yellow.
+GRADE_YELLOW_BELOW = 20
+#: Numbers below this (and not below the yellow limit) grade orange; red above.
+GRADE_ORANGE_BELOW = 50
 
 SEASONAL_PALETTES = {
     "green": "\033[32m",

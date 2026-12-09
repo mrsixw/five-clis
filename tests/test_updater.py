@@ -7,7 +7,7 @@ import requests_mock as req_mock
 from freezegun import freeze_time
 
 from fiveclis import updater as upd
-from fiveclis.constants import EXECUTABLE_MODE
+from fiveclis.constants import EXECUTABLE_MODE, RELEASE_SUMMARY_MAX_BULLETS
 from fiveclis.updater import UpdateStatus
 
 
@@ -206,3 +206,11 @@ def test_perform_update_cleans_up_after_a_keyboard_interrupt(
 
     assert installed_exe.read_bytes() == b"old binary"
     assert [f.name for f in installed_exe.parent.iterdir()] == ["five-clis"]
+
+
+def test_get_release_summary_keeps_at_most_the_bullet_cap():
+    over = RELEASE_SUMMARY_MAX_BULLETS + 1
+    body = "\n".join(f"- item{i}" for i in range(over))
+    summary = upd.get_release_summary(body)
+    assert f"item{RELEASE_SUMMARY_MAX_BULLETS - 1}" in summary
+    assert f"item{RELEASE_SUMMARY_MAX_BULLETS}" not in summary

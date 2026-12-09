@@ -16,6 +16,7 @@ from .constants import (
     DOWNLOAD_TIMEOUT_SECONDS,
     EXECUTABLE_MODE,
     RELEASE_ASSET_URL,
+    RELEASE_SUMMARY_MAX_BULLETS,
     RELEASE_SUMMARY_MAX_CHARS,
     UPDATE_CHECK_REPO,
     UPDATE_CHECK_TIMEOUT_SECONDS,
@@ -149,7 +150,7 @@ def get_release_summary(body: str, max_chars: int = RELEASE_SUMMARY_MAX_CHARS) -
             continue
         if stripped.startswith(("- ", "* ", "• ")):
             lines.append(stripped)
-            if len(lines) >= 3:
+            if len(lines) >= RELEASE_SUMMARY_MAX_BULLETS:
                 break
     if not lines:
         for line in body.splitlines():
