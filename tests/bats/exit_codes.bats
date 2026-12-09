@@ -21,10 +21,9 @@ setup() {
 @test "EXIT_OK and EXIT_FAILURE match ExitCode in constants.py" {
   source "${REPO_ROOT}/utils/exit_codes.sh"
   run python3 -c "
-import re, sys
-text = open(sys.argv[1]).read()
-print(re.search(r'^\s+OK = (\d+)', text, re.M).group(1),
-      re.search(r'^\s+FAILURE = (\d+)', text, re.M).group(1))" \
+import runpy, sys
+code = runpy.run_path(sys.argv[1])['ExitCode']
+print(int(code.OK), int(code.FAILURE))" \
     "${REPO_ROOT}/src/fiveclis/constants.py"
 
   [ "$status" -eq 0 ]
@@ -34,8 +33,20 @@ print(re.search(r'^\s+OK = (\d+)', text, re.M).group(1),
 # A bare number hides what it means and lets two files disagree about it.
 # Scripts exit with a name from exit_codes.sh, `exit 0` included (EXIT_OK).
 @test "no shell script exits with a bare number" {
-  run grep -nE '(^|[^[:alnum:]_])exit[[:space:]]+[0-9]' \
-    "${REPO_ROOT}/install.sh" "${REPO_ROOT}"/utils/*.sh
+  # Comment lines are skipped; a quoted number (exit "1") counts as bare.
+  local pattern='(^|[^[:alnum:]_])exit[[:space:]]+["'"'"']?[0-9]'
+  local hits
+  hits="$(grep -nE "${pattern}" "${REPO_ROOT}/install.sh" "${REPO_ROOT}"/utils/*.sh \
+    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)"
 
-  [ "$status" -eq 1 ] || { printf '%s\n' "${output}" >&2; return 1; }
+  [ -z "${hits}" ] || { printf '%s\n' "${hits}" >&2; return 1; }
+}
+
+@test "sourcing after only some names were set does not hit readonly" {
+  run bash -c 'set -euo pipefail
+    readonly EXIT_FAILURE=1
+    source "$1/utils/exit_codes.sh"
+    [[ "${EXIT_OK}" -eq 0 && "${EXIT_FAILURE}" -eq 1 && "${EXIT_SUPERSEDED}" -eq 3 ]]' _ "${REPO_ROOT}"
+
+  [ "$status" -eq 0 ]
 }

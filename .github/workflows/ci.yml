@@ -261,7 +261,7 @@ jobs:
         id: check
         run: |
           source utils/exit_codes.sh
-          status=0
+          status="${EXIT_OK}"
           utils/release_superseded.sh "${{ github.sha }}" main || status=$?
           if [[ "${status}" -eq "${EXIT_SUPERSEDED}" ]]; then
             echo "superseded=true" >> "$GITHUB_OUTPUT"
@@ -324,7 +324,7 @@ jobs:
         id: bump
         run: |
           source utils/exit_codes.sh
-          status=0
+          status="${EXIT_OK}"
           version="$(utils/bump_version_if_tag_exists.sh "${{ steps.version.outputs.version }}")" || status=$?
           if [[ "${status}" -eq "${EXIT_SUPERSEDED}" ]]; then
             echo "superseded=true" >> "$GITHUB_OUTPUT"

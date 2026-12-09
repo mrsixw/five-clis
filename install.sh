@@ -23,6 +23,7 @@ BOLD="\033[1m"
 GREEN="\033[32m"
 YELLOW="\033[33m"
 BLUE="\033[34m"
+RED="\033[31m"
 RESET="\033[0m"
 
 echo -e "${BOLD}${BLUE}🍔 Firing up five-clis...${RESET}"
@@ -60,13 +61,13 @@ python_install_hint() {
 # bare "env: python3: No such file or directory" — or, on an old interpreter, a
 # SyntaxError from inside the zipapp. Neither names the real problem.
 if ! command -v python3 >/dev/null 2>&1; then
-    echo -e "${BOLD}\033[31m❌ ${BINARY_NAME} needs Python ${MIN_PYTHON_VERSION} or newer, but python3 was not found.${RESET}"
+    echo -e "${BOLD}${RED}❌ ${BINARY_NAME} needs Python ${MIN_PYTHON_VERSION} or newer, but python3 was not found.${RESET}"
     echo -e "   $(python_install_hint)"
     echo -e "   Then re-run this installer."
     exit "${EXIT_FAILURE}"
 fi
-if ! python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= tuple(map(int, sys.argv[1].split("."))) else 1)' "${MIN_PYTHON_VERSION}" >/dev/null 2>&1; then
-    echo -e "${BOLD}\033[31m❌ ${BINARY_NAME} needs Python ${MIN_PYTHON_VERSION} or newer, but found: $(python3 --version 2>&1).${RESET}"
+if ! python3 -c 'import sys; raise SystemExit(int(sys.argv[2] if sys.version_info >= tuple(map(int, sys.argv[1].split("."))) else sys.argv[3]))' "${MIN_PYTHON_VERSION}" "${EXIT_OK}" "${EXIT_FAILURE}" >/dev/null 2>&1; then
+    echo -e "${BOLD}${RED}❌ ${BINARY_NAME} needs Python ${MIN_PYTHON_VERSION} or newer, but found: $(python3 --version 2>&1).${RESET}"
     echo -e "   $(python_install_hint)"
     echo -e "   Then re-run this installer."
     exit "${EXIT_FAILURE}"
@@ -89,7 +90,7 @@ DOWNLOAD_PATH="${EXECUTABLE_PATH}.tmp.$$"
 trap 'rm -f "${DOWNLOAD_PATH}"' EXIT
 if ! curl -sfL "${RELEASE_BASE_URL}/${BINARY_NAME}" -o "${DOWNLOAD_PATH}"; then
     rm -f "${DOWNLOAD_PATH}"
-    echo -e "${BOLD}\033[31m❌ Failed to download binary from ${RELEASE_BASE_URL}/${BINARY_NAME}.${RESET}"
+    echo -e "${BOLD}${RED}❌ Failed to download binary from ${RELEASE_BASE_URL}/${BINARY_NAME}.${RESET}"
     exit "${EXIT_FAILURE}"
 fi
 chmod +x "${DOWNLOAD_PATH}"
@@ -229,7 +230,7 @@ SHADOW_STATUS=${EXIT_OK}
 RESOLVED_PATH="$(command -v "${BINARY_NAME}" 2>/dev/null || true)"
 if [ -n "${RESOLVED_PATH}" ] \
     && [ "$(resolve_path "${RESOLVED_PATH}")" != "$(resolve_path "${EXECUTABLE_PATH}")" ]; then
-    echo -e "\n${BOLD}\033[31m❌ Another ${BINARY_NAME} shadows this install.${RESET}"
+    echo -e "\n${BOLD}${RED}❌ Another ${BINARY_NAME} shadows this install.${RESET}"
     echo -e "   ${BOLD}Installed:${RESET} ${EXECUTABLE_PATH}"
     echo -e "   ${BOLD}Shadowed by:${RESET} ${RESOLVED_PATH}  ${YELLOW}← this is what runs${RESET}"
     echo -e "\nThe rogue copy wins because it comes first in your PATH. Until it is"

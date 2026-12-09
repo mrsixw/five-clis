@@ -35,6 +35,8 @@ __all__ = [
     "perform_update",
 ]
 
+_MILLISECONDS_PER_SECOND = 1000
+
 
 class UpdateStatus(Enum):
     """Outcome of a :func:`perform_update` attempt.
@@ -96,7 +98,7 @@ def get_latest_version():
             headers=headers,
             timeout=UPDATE_CHECK_TIMEOUT_SECONDS,
         )
-        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        elapsed_ms = int((time.monotonic() - t0) * _MILLISECONDS_PER_SECOND)
         resp.raise_for_status()
         data = resp.json()
         tag = data.get("tag_name", "")
