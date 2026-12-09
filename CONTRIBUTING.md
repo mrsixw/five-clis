@@ -82,6 +82,25 @@ minor or patch increase. The release job calls it through
 `utils/bump_version_if_tag_exists.sh` when the tag for the current version
 already exists. Do not run it on a feature branch.
 
+**Two merges close together release once.** Before the release job, a
+`release-gate` job runs `utils/release_superseded.sh` to ask whether `main` has
+already gained a newer commit that will get a release run of its own. If it
+has, the older run skips the release, still green, without joining the release
+queue. Commits that start no run do not count: the `chore: bump version`
+commits the release job pushes, and a head commit marked `[skip ci]`, one of
+the other GitHub skip markers, or a `skip-checks: true`
+trailer. The release job itself runs one at a time. If `main` moves while it is releasing, its version-bump push is refused as
+non-fast-forward, the script asks the same question, and the run stands down
+with `EXIT_SUPERSEDED` from `utils/exit_codes.sh`. A push refused for any other
+reason, such as a branch protection rule, or a rewritten `main`, fails the run.
+The run for the newest merge releases everything.
+
+Where nothing newer will release, the run fails loudly rather than skipping
+the release silently. That covers re-running a release job after its own bump
+commit was pushed, and a `[skip ci]` or `skip-checks` commit landing ahead of
+an in-flight bump push. Neither releases cleanly. Merge or push a new commit,
+or bump the version by hand.
+
 ## Workflow
 
 - Every branch must reference a GitHub issue

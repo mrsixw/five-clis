@@ -238,10 +238,57 @@ jobs:
           uv run five-clis completions zsh | grep -q "_FIVE_CLIS_COMPLETE"
           uv run five-clis completions fish | grep -q "_FIVE_CLIS_COMPLETE"
 
-  release:
+  # Has a newer commit already reached main that will get a release run of its
+  # own? Then this run has nothing to release and skips, without ever joining
+  # the release queue below. It has no concurrency group on purpose: the release
+  # group keeps one pending job and cancels it for the next arrival, in the order
+  # runs arrive, not the order of their commits. An older run joining that queue
+  # late could cancel the newest run's pending release, so runs that are already
+  # superseded are dropped here, before they queue.
+  release-gate:
     if: "github.ref == 'refs/heads/main' && github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore: bump version')"
     runs-on: ubuntu-latest
     needs: [build, e2e, man, completions]
+    outputs:
+      superseded: ${{ steps.check.outputs.superseded }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check whether main has been superseded
+        id: check
+        run: |
+          source utils/exit_codes.sh
+          status=0
+          utils/release_superseded.sh "${{ github.sha }}" main || status=$?
+          if [[ "${status}" -eq "${EXIT_SUPERSEDED}" ]]; then
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+          elif [[ "${status}" -eq 0 ]]; then
+            echo "superseded=false" >> "$GITHUB_OUTPUT"
+          else
+            exit "${status}"
+          fi
+
+  release:
+    if: "github.ref == 'refs/heads/main' && github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore: bump version') && needs.release-gate.outputs.superseded != 'true'"
+    runs-on: ubuntu-latest
+    needs: [release-gate]
+    # One release at a time, so two merges close together cannot both cut the
+    # same tag. release-gate drops runs that are already superseded before they
+    # queue. A run superseded while it waits or releases has its bump push
+    # refused and stands down (see utils/bump_version_if_tag_exists.sh). One
+    # window remains: an older run passes its gate, then a newer commit passes
+    # its whole CI and queues before the older run's release job joins the
+    # group, so the older run could cancel the newer pending release. That needs
+    # the gap between two jobs to exceed a whole CI run, seconds against
+    # minutes, so it is accepted rather than engineered away.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    outputs:
+      superseded: ${{ steps.bump.outputs.superseded }}
     permissions:
       contents: write
     steps:
@@ -276,25 +323,36 @@ jobs:
       - name: Bump version if tag exists
         id: bump
         run: |
-          version="$(utils/bump_version_if_tag_exists.sh "${{ steps.version.outputs.version }}")"
+          source utils/exit_codes.sh
+          status=0
+          version="$(utils/bump_version_if_tag_exists.sh "${{ steps.version.outputs.version }}")" || status=$?
+          if [[ "${status}" -eq "${EXIT_SUPERSEDED}" ]]; then
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "${status}" -eq 0 ]] || exit "${status}"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Build binary
+        if: steps.bump.outputs.superseded != 'true'
         run: make release
 
       - name: Generate man page
+        if: steps.bump.outputs.superseded != 'true'
         run: make man
 
       - name: Generate completion scripts
+        if: steps.bump.outputs.superseded != 'true'
         run: make completions
 
       - name: Create release
+        if: steps.bump.outputs.superseded != 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: utils/create_release.sh "${{ steps.bump.outputs.version }}"
 
   verify-release:
-    if: "github.ref == 'refs/heads/main' && github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore: bump version')"
+    if: "github.ref == 'refs/heads/main' && github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore: bump version') && needs.release.outputs.superseded != 'true'"
     runs-on: ubuntu-latest
     needs: release
     steps:
