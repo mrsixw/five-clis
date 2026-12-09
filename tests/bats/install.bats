@@ -499,3 +499,15 @@ STUB
   [ "$(ls -A "${FAKE_HOME}/.local/bin")" = "${BINARY_NAME}" ]
   [ "$("${FAKE_HOME}/.local/bin/${BINARY_NAME}")" = "old" ]
 }
+
+# install.sh runs via `curl | bash` and cannot source utils/exit_codes.sh, so it
+# carries its own copies. This is what stops them drifting.
+@test "install.sh exit codes match utils/exit_codes.sh" {
+  run bash -c '
+    source "$1/utils/exit_codes.sh"
+    ok="$(sed -n "s/^readonly EXIT_OK=//p" "$1/install.sh")"
+    failure="$(sed -n "s/^readonly EXIT_FAILURE=//p" "$1/install.sh")"
+    [[ "${ok} ${failure}" == "${EXIT_OK} ${EXIT_FAILURE}" ]]' _ "${REPO_ROOT}"
+
+  [ "$status" -eq 0 ]
+}

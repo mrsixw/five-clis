@@ -420,3 +420,10 @@ def test_a_heading_directly_above_the_table_stays_with_it(tmp_path):
 def test_misplaced_settings_names_an_array_entry_once():
     cfg = {"hooks": [{"cache": 1}, {"cache": 2}]}
     assert misplaced_settings(cfg) == [("hooks", "cache")]
+
+
+def test_config_template_states_the_default_cache_ttl_from_the_constant():
+    from fiveclis.constants import DEFAULT_CACHE_TTL
+
+    assert f"seconds ({DEFAULT_CACHE_TTL})" in _DEFAULT_CONFIG_CONTENT
+    assert f'# cache-ttl = "{DEFAULT_CACHE_TTL}"' in _DEFAULT_CONFIG_CONTENT

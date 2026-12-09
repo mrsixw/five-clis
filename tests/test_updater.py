@@ -1,4 +1,5 @@
 from datetime import timedelta
+from http import HTTPStatus
 
 import pytest
 import requests
@@ -6,6 +7,7 @@ import requests_mock as req_mock
 from freezegun import freeze_time
 
 from fiveclis import updater as upd
+from fiveclis.constants import EXECUTABLE_MODE
 from fiveclis.updater import UpdateStatus
 
 
@@ -104,7 +106,7 @@ def test_perform_update_replaces_the_binary(installed_exe, monkeypatch):
     assert status is UpdateStatus.UPDATED
     assert (current, detail) == ("1.0.0", "2.0.0")
     assert installed_exe.read_bytes() == b"new binary"
-    assert installed_exe.stat().st_mode & 0o755 == 0o755
+    assert installed_exe.stat().st_mode & EXECUTABLE_MODE == EXECUTABLE_MODE
 
 
 def test_perform_update_leaves_no_temp_file_behind(installed_exe, monkeypatch):
@@ -149,7 +151,7 @@ def test_perform_update_download_failure_leaves_binary_untouched(
 def test_perform_update_http_error_leaves_binary_untouched(installed_exe, monkeypatch):
     _pin_versions(monkeypatch, current="1.0.0", latest="2.0.0")
     with req_mock.Mocker() as m:
-        m.get(upd.RELEASE_ASSET_URL, status_code=404)
+        m.get(upd.RELEASE_ASSET_URL, status_code=HTTPStatus.NOT_FOUND)
         status, _current, _detail = upd.perform_update(installed_exe)
     assert status is UpdateStatus.ERROR
     assert installed_exe.read_bytes() == b"old binary"
