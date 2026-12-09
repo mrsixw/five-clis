@@ -30,6 +30,7 @@ from .constants import (
     HOLI_DATES,
     HOLI_RAINBOW,
     MID_AUTUMN,
+    ORANGE_256_COLOUR,
     PASSOVER_START,
     PRIDE_RAINBOW,
     ROSH_HASHANAH,
@@ -412,7 +413,7 @@ def colour_grade_number(num: int | float) -> str:
     elif num < 20:
         colour = "yellow"
     elif num < 50:
-        colour = 208  # orange (256-colour)
+        colour = ORANGE_256_COLOUR
     return click.style(str(num), fg=colour, bold=True)
 
 

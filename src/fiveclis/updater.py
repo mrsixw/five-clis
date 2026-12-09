@@ -12,8 +12,13 @@ import requests
 
 from .constants import (
     APP_NAME,
+    DOWNLOAD_CHUNK_SIZE,
+    DOWNLOAD_TIMEOUT_SECONDS,
+    EXECUTABLE_MODE,
     RELEASE_ASSET_URL,
+    RELEASE_SUMMARY_MAX_CHARS,
     UPDATE_CHECK_REPO,
+    UPDATE_CHECK_TIMEOUT_SECONDS,
     VERSION_CACHE_FILENAME,
     VERSION_CACHE_TTL_SECONDS,
 )
@@ -88,7 +93,7 @@ def get_latest_version():
         resp = requests.get(
             f"https://api.github.com/repos/{UPDATE_CHECK_REPO}/releases/latest",
             headers=headers,
-            timeout=5,
+            timeout=UPDATE_CHECK_TIMEOUT_SECONDS,
         )
         elapsed_ms = int((time.monotonic() - t0) * 1000)
         resp.raise_for_status()
@@ -133,7 +138,7 @@ def _is_newer(latest: str, current: str) -> bool:
     return lt + (0,) * (width - len(lt)) > ct + (0,) * (width - len(ct))
 
 
-def get_release_summary(body: str, max_chars: int = 200) -> str:
+def get_release_summary(body: str, max_chars: int = RELEASE_SUMMARY_MAX_CHARS) -> str:
     """Extract a short human-readable summary from a GitHub release body."""
     if not body:
         return ""
@@ -216,10 +221,14 @@ def perform_update(executable_path) -> tuple[UpdateStatus, str, str | None]:
     # and os.replace()s it into position, so an interrupted download can never
     # leave a half-written binary where the working one used to be.
     try:
-        with requests.get(RELEASE_ASSET_URL, timeout=30, stream=True) as resp:
+        with requests.get(
+            RELEASE_ASSET_URL, timeout=DOWNLOAD_TIMEOUT_SECONDS, stream=True
+        ) as resp:
             resp.raise_for_status()
             atomic_write_stream(
-                executable_path, resp.iter_content(chunk_size=65536), mode=0o755
+                executable_path,
+                resp.iter_content(chunk_size=DOWNLOAD_CHUNK_SIZE),
+                mode=EXECUTABLE_MODE,
             )
     except (OSError, requests.exceptions.RequestException) as exc:
         logger.debug("perform_update_failed error=%r", str(exc))

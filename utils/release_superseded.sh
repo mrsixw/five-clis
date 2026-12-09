@@ -13,7 +13,7 @@
 
 set -euo pipefail
 
-# shellcheck source=utils/exit_codes.sh
+# shellcheck source=SCRIPTDIR/exit_codes.sh
 source "$(dirname "$0")/exit_codes.sh"
 
 # The subject prefix of the commits the release job itself pushes. Their push
@@ -32,7 +32,7 @@ git fetch --quiet --no-tags origin "refs/heads/${branch}" || exit "${EXIT_FAILUR
 tip="$(git rev-parse FETCH_HEAD)" || exit "${EXIT_FAILURE}"
 
 if [[ "${tip}" == "$(git rev-parse "${started_from}^{commit}")" ]]; then
-  exit 0
+  exit "${EXIT_OK}"
 fi
 
 # A rewritten branch is a real problem, not a newer merge.
@@ -52,10 +52,10 @@ while read -r commit; do
   message="$(git log -1 --format=%B "${commit}")"
   if grep -Eiq "${SKIP_MARKER_PATTERN}" <<<"${message}" ||
     grep -Eiq "${SKIP_CHECKS_TRAILER_PATTERN}" <<<"${message}"; then
-    exit 0
+    exit "${EXIT_OK}"
   fi
   exit "${EXIT_SUPERSEDED}"
 done < <(git rev-list "${started_from}..${tip}")
 
 # Nothing but bump commits on top: nothing newer to release.
-exit 0
+exit "${EXIT_OK}"

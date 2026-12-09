@@ -15,6 +15,9 @@
 
 set -euo pipefail
 
+# shellcheck source=SCRIPTDIR/exit_codes.sh
+source "$(dirname "$0")/exit_codes.sh"
+
 # Overridable so a test can point at a temporary file.
 VERSION_FILE="${VERSION_FILE:-VERSION}"
 
@@ -25,7 +28,7 @@ RESET="\033[0m"
 
 if [[ ! -f "${VERSION_FILE}" ]]; then
   printf '%bNo version file at %s.%b\n' "${BOLD}" "${VERSION_FILE}" "${RESET}" >&2
-  exit 1
+  exit "${EXIT_FAILURE}"
 fi
 
 current="$(tr -d '[:space:]' < "${VERSION_FILE}")"
@@ -34,7 +37,7 @@ if ! raw_next="$(git mkver next)"; then
   printf '%bgit mkver could not compute the next version.%b\n' \
     "${BOLD}" "${RESET}" >&2
   printf 'Usually a malformed mkver.conf, or a history with no tags.\n' >&2
-  exit 1
+  exit "${EXIT_FAILURE}"
 fi
 
 # Off a release branch mkver appends +branch.hash, and a pre-release adds
@@ -46,7 +49,7 @@ next="$(printf '%s' "${raw_next}" \
 if [[ ! "${next}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   printf '%bCould not read a version out of git mkver: %s%b\n' \
     "${BOLD}" "${raw_next}" "${RESET}" >&2
-  exit 1
+  exit "${EXIT_FAILURE}"
 fi
 
 printf '%bCurrent VERSION%b : %s\n' "${BOLD}" "${RESET}" "${current}"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# shellcheck source=utils/exit_codes.sh
+# shellcheck source=SCRIPTDIR/exit_codes.sh
 source "$(dirname "$0")/exit_codes.sh"
 
 # A porcelain ref line for a push refused because the remote moved on.

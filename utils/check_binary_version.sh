@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# shellcheck source=SCRIPTDIR/exit_codes.sh
+source "$(dirname "$0")/exit_codes.sh"
+
 # The version this release is supposed to be...
 expected_version="$(cat VERSION)"
 
@@ -12,7 +15,7 @@ actual_version="$(./dist/five-clis --version 2>&1 | awk '{print $NF}')"
 
 if [[ "${actual_version}" != "${expected_version}" ]]; then
     echo "Binary version mismatch. Expected: ${expected_version}, got: ${actual_version}" >&2
-    exit 1
+    exit "${EXIT_FAILURE}"
 fi
 
 echo "Binary version OK: ${actual_version}"

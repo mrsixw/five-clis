@@ -4,11 +4,13 @@
 # a script that sources it and then runs another that does, in the same shell,
 # would otherwise trip over `readonly`.
 
-if [[ -n "${EXIT_FAILURE:-}" && -n "${EXIT_SUPERSEDED:-}" ]]; then
+if [[ -n "${EXIT_OK:-}" && -n "${EXIT_FAILURE:-}" && -n "${EXIT_SUPERSEDED:-}" ]]; then
   return 0
 fi
 
 # shellcheck disable=SC2034  # Read by the scripts and workflow steps that source this.
+readonly EXIT_OK=0
+# shellcheck disable=SC2034
 readonly EXIT_FAILURE=1
 # The branch gained a newer commit that will get a release run of its own. The
 # run for that commit releases everything this one would have, so this one

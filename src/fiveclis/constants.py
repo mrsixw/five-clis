@@ -7,6 +7,8 @@ modules. Nothing here imports from the rest of the package, so it is always
 safe to import from anywhere.
 """
 
+from enum import IntEnum
+
 __all__ = [
     "APP_ITEMS",
     "APP_NAME",
@@ -18,26 +20,43 @@ __all__ = [
     "CHRISTMAS",
     "DEFAULT_CACHE_TTL",
     "DIWALI",
+    "DOWNLOAD_CHUNK_SIZE",
+    "DOWNLOAD_TIMEOUT_SECONDS",
     "EID_AL_ADHA",
     "EID_AL_FITR",
     "ENVVAR_PREFIX",
+    "EXECUTABLE_MODE",
+    "ExitCode",
     "HANUKKAH_START",
     "HOLI_DATES",
     "HOLI_RAINBOW",
     "LOG_FILENAME",
     "MID_AUTUMN",
     "NO_COLOUR_ENVVAR",
+    "ORANGE_256_COLOUR",
     "PASSOVER_START",
     "PRIDE_RAINBOW",
     "RELEASE_ASSET_URL",
+    "RELEASE_SUMMARY_MAX_CHARS",
     "ROSH_HASHANAH",
     "SEASONAL_PALETTES",
     "SUKKOT_START",
     "TTL_SUFFIX_MAP",
     "UPDATE_CHECK_REPO",
+    "UPDATE_CHECK_TIMEOUT_SECONDS",
     "VERSION_CACHE_FILENAME",
     "VERSION_CACHE_TTL_SECONDS",
 ]
+
+# ── Exit codes ─────────────────────────────────────────────────────────────
+
+
+class ExitCode(IntEnum):
+    """Process exit statuses. ``utils/exit_codes.sh`` is the shell-side twin."""
+
+    OK = 0
+    FAILURE = 1
+
 
 # ── App identity ───────────────────────────────────────────────────────────
 
@@ -62,6 +81,16 @@ RELEASE_ASSET_URL = (
 )
 VERSION_CACHE_FILENAME = "latest_version.json"
 VERSION_CACHE_TTL_SECONDS = 86400  # 24 hours
+#: Seconds to wait on the GitHub API when checking for a newer release.
+UPDATE_CHECK_TIMEOUT_SECONDS = 5
+#: Seconds to wait on the release asset download in ``update``.
+DOWNLOAD_TIMEOUT_SECONDS = 30
+#: Bytes read per chunk while streaming the downloaded binary to disk.
+DOWNLOAD_CHUNK_SIZE = 64 * 1024
+#: Permission bits of the installed binary: rwxr-xr-x.
+EXECUTABLE_MODE = 0o755
+#: The most characters of a release body shown as the update summary.
+RELEASE_SUMMARY_MAX_CHARS = 200
 
 # ── Cache configuration ────────────────────────────────────────────────────
 
@@ -69,6 +98,9 @@ DEFAULT_CACHE_TTL = 300
 TTL_SUFFIX_MAP = {"s": 1, "m": 60, "h": 3600}
 
 # ── UI & theming ───────────────────────────────────────────────────────────
+
+#: The 256-colour palette index for orange, which the 16 basic colours lack.
+ORANGE_256_COLOUR = 208
 
 SEASONAL_PALETTES = {
     "green": "\033[32m",
