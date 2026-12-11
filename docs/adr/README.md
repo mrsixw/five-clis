@@ -15,6 +15,7 @@ describe how things work now; ADRs record why they were chosen.
 | [0006](0006-package-name-fiveclis.md) | The PyPI package is `fiveclis` | Accepted |
 | [0007](0007-no-async-back-end.md) | No async back end; a bounded thread pool instead | Accepted |
 | [0008](0008-subpackages-in-one-distribution.md) | Standalone subpackages inside one distribution | Accepted |
+| [0009](0009-app-identity-via-appcontext.md) | App identity is passed in as an `AppContext` | Accepted |
 
 ## Writing one
 
