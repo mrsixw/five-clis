@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from .constants import APP_NAME
+from .context import AppContext
 
 __all__ = [
     "get_cache_dir",
@@ -23,23 +23,23 @@ def _xdg_override(env_var: str) -> Path | None:
     return None
 
 
-def get_cache_dir() -> Path:
+def get_cache_dir(app: AppContext) -> Path:
     """XDG cache directory: $XDG_CACHE_HOME/<app> or ~/.cache/<app>."""
     override = _xdg_override("XDG_CACHE_HOME")
     if override is not None:
-        return override / APP_NAME
-    return Path.home() / ".cache" / APP_NAME
+        return override / app.app_name
+    return Path.home() / ".cache" / app.app_name
 
 
-def get_config_dir() -> Path:
+def get_config_dir(app: AppContext) -> Path:
     """XDG config directory: $XDG_CONFIG_HOME/<app> or ~/.config/<app>."""
     override = _xdg_override("XDG_CONFIG_HOME")
     if override is not None:
-        return override / APP_NAME
-    return Path.home() / ".config" / APP_NAME
+        return override / app.app_name
+    return Path.home() / ".config" / app.app_name
 
 
-def get_config_paths() -> list[Path]:
+def get_config_paths(app: AppContext) -> list[Path]:
     """Return config file search paths in priority order (highest → lowest).
 
     Resolution order:
@@ -48,15 +48,15 @@ def get_config_paths() -> list[Path]:
       3. ~/.fiveclis.toml               (legacy home directory)
     """
     return [
-        Path.cwd() / f".{APP_NAME}.toml",
-        get_config_dir() / "config.toml",
-        Path.home() / f".{APP_NAME}.toml",
+        Path.cwd() / f".{app.app_name}.toml",
+        get_config_dir(app) / "config.toml",
+        Path.home() / f".{app.app_name}.toml",
     ]
 
 
-def get_state_dir() -> Path:
+def get_state_dir(app: AppContext) -> Path:
     """XDG state directory: $XDG_STATE_HOME/<app> or ~/.local/state/<app>."""
     override = _xdg_override("XDG_STATE_HOME")
     if override is not None:
-        return override / APP_NAME
-    return Path.home() / ".local" / "state" / APP_NAME
+        return override / app.app_name
+    return Path.home() / ".local" / "state" / app.app_name

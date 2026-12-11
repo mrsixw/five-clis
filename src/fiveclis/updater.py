@@ -4,27 +4,23 @@ import re
 import time
 from datetime import datetime, timezone
 from enum import Enum, auto
-from importlib.metadata import PackageNotFoundError
-from importlib.metadata import version as pkg_version
 from pathlib import Path
 
 import requests
 
 from .constants import (
-    APP_NAME,
     DOWNLOAD_CHUNK_SIZE,
     DOWNLOAD_TIMEOUT_SECONDS,
     EXECUTABLE_MODE,
-    RELEASE_ASSET_URL,
     RELEASE_SUMMARY_MAX_BULLETS,
     RELEASE_SUMMARY_MAX_CHARS,
-    UPDATE_CHECK_REPO,
     UPDATE_CHECK_TIMEOUT_SECONDS,
     VERSION_CACHE_FILENAME,
     VERSION_CACHE_TTL_SECONDS,
 )
+from .context import AppContext
 from .fsutil import atomic_write_stream, atomic_write_text
-from .logger import logger
+from .logger import get_logger
 from .xdg import get_cache_dir
 
 __all__ = [
@@ -51,9 +47,9 @@ class UpdateStatus(Enum):
     ERROR = auto()
 
 
-def _read_version_cache() -> dict | None:
+def _read_version_cache(app: AppContext) -> dict | None:
     """Return the whole cached update-check record if fresh, else None."""
-    cache_file = get_cache_dir() / VERSION_CACHE_FILENAME
+    cache_file = get_cache_dir(app) / VERSION_CACHE_FILENAME
     try:
         if not cache_file.exists():
             return None
@@ -64,13 +60,13 @@ def _read_version_cache() -> dict | None:
             return None
         return data
     except (OSError, json.JSONDecodeError, KeyError, ValueError, TypeError) as exc:
-        logger.debug("version_cache_read_error error=%r", str(exc))
+        get_logger(app).debug("version_cache_read_error error=%r", str(exc))
         return None
 
 
-def _write_version_cache(latest_version, release_body=None):
+def _write_version_cache(app: AppContext, latest_version, release_body=None):
     try:
-        cache_dir = get_cache_dir()
+        cache_dir = get_cache_dir(app)
         cache_dir.mkdir(parents=True, exist_ok=True)
         payload = {
             "latest_version": latest_version,
@@ -80,11 +76,19 @@ def _write_version_cache(latest_version, release_body=None):
             payload["release_body"] = release_body
         atomic_write_text(cache_dir / VERSION_CACHE_FILENAME, json.dumps(payload))
     except OSError as exc:
-        logger.debug("version_cache_write_error error=%r", str(exc))
+        get_logger(app).debug("version_cache_write_error error=%r", str(exc))
 
 
-def get_latest_version():
-    cached = _read_version_cache()
+def get_latest_version(app: AppContext):
+    """Return the latest released version, or None when it cannot be found.
+
+    Always None for an app with no ``update_repo``.
+    """
+    api_url = app.latest_release_api_url
+    if api_url is None:
+        return None
+    logger = get_logger(app)
+    cached = _read_version_cache(app)
     if cached and cached.get("latest_version"):
         return cached["latest_version"]
     try:
@@ -94,7 +98,7 @@ def get_latest_version():
             headers["Authorization"] = f"token {token}"
         t0 = time.monotonic()
         resp = requests.get(
-            f"https://api.github.com/repos/{UPDATE_CHECK_REPO}/releases/latest",
+            api_url,
             headers=headers,
             timeout=UPDATE_CHECK_TIMEOUT_SECONDS,
         )
@@ -110,7 +114,7 @@ def get_latest_version():
             elapsed_ms,
             latest,
         )
-        _write_version_cache(latest, release_body=release_body)
+        _write_version_cache(app, latest, release_body=release_body)
         return latest
     except requests.exceptions.RequestException as exc:
         logger.debug("update_check_request_failed error=%r", str(exc))
@@ -126,10 +130,7 @@ def _parse_version_tuple(version_str):
                 break
             parts.append(int(m.group()))
         return tuple(parts)
-    except (ValueError, AttributeError) as exc:
-        logger.debug(
-            "parse_version_failed version_str=%r error=%r", version_str, str(exc)
-        )
+    except (ValueError, AttributeError):
         return ()
 
 
@@ -167,34 +168,40 @@ def get_release_summary(body: str, max_chars: int = RELEASE_SUMMARY_MAX_CHARS) -
     return summary
 
 
-def check_for_update(show_summary: bool = False):
-    try:
-        current = pkg_version(APP_NAME)
-        latest = get_latest_version()
-        if not latest:
-            return None
-        if _is_newer(latest, current):
-            msg = (
-                f"🍟 A fresh order is ready! "
-                f"v{current} → v{latest} "
-                f"— update at https://github.com/{UPDATE_CHECK_REPO}/releases/latest"
-            )
-            if show_summary:
-                cached = _read_version_cache()
-                body = cached.get("release_body") if cached else None
-                if body:
-                    summary = get_release_summary(body)
-                    if summary:
-                        msg += f"\n  📋 {summary}"
-            return msg
+def check_for_update(app: AppContext, show_summary: bool = False):
+    """Return an update notice if a newer release exists, else None.
+
+    None too when the app has no ``update_repo``, or its own version is not
+    one that can be compared (such as the ``unknown`` of an uninstalled app).
+    """
+    current = app.version
+    if not _parse_version_tuple(current):
+        get_logger(app).debug("version_not_comparable version=%r", current)
         return None
-    except PackageNotFoundError as exc:
-        logger.debug("package_not_found error=%r", str(exc))
+    latest = get_latest_version(app)
+    if not latest:
         return None
+    if _is_newer(latest, current):
+        msg = (
+            f"🍟 A fresh order is ready! "
+            f"v{current} → v{latest} "
+            f"— update at {app.latest_release_url}"
+        )
+        if show_summary:
+            cached = _read_version_cache(app)
+            body = cached.get("release_body") if cached else None
+            if body:
+                summary = get_release_summary(body)
+                if summary:
+                    msg += f"\n  📋 {summary}"
+        return msg
+    return None
 
 
-def perform_update(executable_path) -> tuple[UpdateStatus, str, str | None]:
-    """Download the latest five-clis release and replace executable_path in place.
+def perform_update(
+    app: AppContext, executable_path
+) -> tuple[UpdateStatus, str, str | None]:
+    """Download the latest release of the app and replace executable_path in place.
 
     Returns (status, current_version, detail):
       - UPDATED: executable_path now holds the release named by detail.
@@ -202,7 +209,7 @@ def perform_update(executable_path) -> tuple[UpdateStatus, str, str | None]:
       - UNKNOWN: the latest version could not be determined; detail is None.
       - ERROR: the download or install failed; detail carries the error message.
     """
-    current = pkg_version(APP_NAME)
+    current = app.version
     executable_path = Path(executable_path)
     if executable_path.suffix == ".py":
         # Invoked from a source checkout (python -m <pkg>.cli), not an installed
@@ -214,7 +221,7 @@ def perform_update(executable_path) -> tuple[UpdateStatus, str, str | None]:
             "install a release before updating.",
         )
 
-    latest = get_latest_version()
+    latest = get_latest_version(app)
     if not latest:
         return UpdateStatus.UNKNOWN, current, None
     if not _is_newer(latest, current):
@@ -225,7 +232,7 @@ def perform_update(executable_path) -> tuple[UpdateStatus, str, str | None]:
     # leave a half-written binary where the working one used to be.
     try:
         with requests.get(
-            RELEASE_ASSET_URL, timeout=DOWNLOAD_TIMEOUT_SECONDS, stream=True
+            app.release_asset_url, timeout=DOWNLOAD_TIMEOUT_SECONDS, stream=True
         ) as resp:
             resp.raise_for_status()
             atomic_write_stream(
@@ -234,6 +241,6 @@ def perform_update(executable_path) -> tuple[UpdateStatus, str, str | None]:
                 mode=EXECUTABLE_MODE,
             )
     except (OSError, requests.exceptions.RequestException) as exc:
-        logger.debug("perform_update_failed error=%r", str(exc))
+        get_logger(app).debug("perform_update_failed error=%r", str(exc))
         return UpdateStatus.ERROR, current, str(exc)
     return UpdateStatus.UPDATED, current, latest

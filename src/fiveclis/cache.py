@@ -4,8 +4,9 @@ from datetime import datetime, timezone
 import click
 
 from .constants import TTL_SUFFIX_MAP
+from .context import AppContext
 from .fsutil import atomic_write_text
-from .logger import logger
+from .logger import get_logger
 from .xdg import get_cache_dir
 
 __all__ = [
@@ -53,9 +54,10 @@ def parse_ttl(value: str | int) -> int:
     return n
 
 
-def read_cache(key: str, ttl: int) -> dict | None:
+def read_cache(app: AppContext, key: str, ttl: int) -> dict | None:
     """Return cached data for *key* if present and within *ttl* seconds, else None."""
-    path = get_cache_dir() / f"{key}.json"
+    logger = get_logger(app)
+    path = get_cache_dir(app) / f"{key}.json"
     try:
         if not path.exists():
             logger.debug("cache_miss key=%s reason=file_not_found", key)
@@ -79,10 +81,11 @@ def read_cache(key: str, ttl: int) -> dict | None:
         return None
 
 
-def write_cache(key: str, payload: dict | list) -> None:
+def write_cache(app: AppContext, key: str, payload: dict | list) -> None:
     """Write *payload* to disk cache under *key*."""
+    logger = get_logger(app)
     try:
-        cache_dir = get_cache_dir()
+        cache_dir = get_cache_dir(app)
         cache_dir.mkdir(parents=True, exist_ok=True)
         path = cache_dir / f"{key}.json"
         data = {
@@ -99,9 +102,10 @@ def write_cache(key: str, payload: dict | list) -> None:
         )
 
 
-def clear_cache(key: str) -> bool:
+def clear_cache(app: AppContext, key: str) -> bool:
     """Delete the cache file for *key*. Returns True if deleted, False if not found."""
-    path = get_cache_dir() / f"{key}.json"
+    logger = get_logger(app)
+    path = get_cache_dir(app) / f"{key}.json"
     try:
         path.unlink()
         logger.debug("cache_cleared key=%s", key)

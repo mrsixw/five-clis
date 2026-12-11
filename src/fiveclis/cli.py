@@ -17,6 +17,8 @@ import shutil
 import sys
 import time
 from enum import StrEnum, auto
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as pkg_version
 
 import click
 
@@ -35,8 +37,11 @@ from .constants import (
     DEFAULT_CACHE_TTL,
     ENVVAR_PREFIX,
     NO_COLOUR_ENVVAR,
+    UNKNOWN_VERSION,
+    UPDATE_CHECK_REPO,
     ExitCode,
 )
+from .context import AppContext
 from .logger import configure as configure_logging
 from .settings import Settings
 from .ui import (
@@ -56,6 +61,7 @@ from .updater import UpdateStatus, check_for_update, perform_update
 
 __all__ = [
     "CONFIG_FREE_COMMANDS",
+    "build_app_context",
     "env_flag_is_set",
     "finish_run",
     "main",
@@ -68,8 +74,30 @@ _CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
 # without Settings, such as ``update``.
 _COLOUR_META_KEY = "fiveclis.colour"
 
+# ctx.meta key carrying the AppContext to commands that run without Settings.
+_APP_META_KEY = "fiveclis.app"
+
 # Subcommands that must run before, and independently of, config resolution.
 CONFIG_FREE_COMMANDS = frozenset({"completions", "update"})
+
+
+def build_app_context() -> AppContext:
+    """Build this app's identity, once per invocation, from ``constants.py``.
+
+    The version is read here, from the app's own distribution, and nowhere
+    else: a library cannot know which distribution is the app.
+    """
+    try:
+        version = pkg_version(APP_NAME)
+    except PackageNotFoundError:
+        version = UNKNOWN_VERSION
+    return AppContext(
+        app_name=APP_NAME,
+        binary_name=BINARY_NAME,
+        envvar_prefix=ENVVAR_PREFIX,
+        version=version,
+        update_repo=UPDATE_CHECK_REPO,
+    )
 
 
 def env_flag_is_set(name: str) -> bool:
@@ -217,7 +245,9 @@ def main(
     """
     # Before anything else, so the elapsed row covers config resolution too.
     started_at = time.monotonic()
-    configure_logging()
+    app = build_app_context()
+    ctx.meta[_APP_META_KEY] = app
+    configure_logging(app)
 
     # Resolved by presence, not parsed: see env_flag_is_set. Composed with
     # the flag, and for the update check with the config key below too, so any
@@ -225,12 +255,10 @@ def main(
     no_colour = (
         no_colour
         or env_flag_is_set(NO_COLOUR_ENVVAR)
-        or env_flag_is_set(f"{ENVVAR_PREFIX}_NO_COLOUR")
+        or env_flag_is_set(app.no_colour_envvar)
     )
     ctx.meta[_COLOUR_META_KEY] = not no_colour
-    no_update_check = no_update_check or env_flag_is_set(
-        f"{ENVVAR_PREFIX}_NO_UPDATE_CHECK"
-    )
+    no_update_check = no_update_check or env_flag_is_set(app.no_update_check_envvar)
 
     # completions and update must stay usable when the config file is broken.
     # The shell runs the completion script on every tab-press, so a config error
@@ -240,13 +268,14 @@ def main(
         return
 
     try:
-        cfg = load_config(config_path)
+        cfg = load_config(app, config_path)
         ttl = parse_ttl(resolve_option(cache_ttl, cfg, "cache-ttl", DEFAULT_CACHE_TTL))
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
 
     theme_name = resolve_option(theme, cfg, "theme", "default")
     ctx.obj = Settings(
+        app=app,
         cfg=cfg,
         config_path=config_path,
         theme_name=theme_name,
@@ -297,7 +326,7 @@ def _notify_update(settings: Settings) -> None:
     """Print an update notice to stderr if a newer release is available."""
     if not settings.update_check:
         return
-    update_msg = check_for_update(show_summary=settings.update_summary)
+    update_msg = check_for_update(settings.app, show_summary=settings.update_summary)
     if update_msg:
         click.echo(
             click.style(update_msg, fg="cyan", bold=True),
@@ -314,14 +343,19 @@ def _serve_easter_eggs(settings: Settings) -> None:
     The explicit --burger/--cake flags are not gated — the user asked.
     All of it goes to stderr, so a piped stdout is never polluted.
     """
-    if settings.colour and is_birthday() and not has_shown_holiday_gift("birthday"):
+    app = settings.app
+    if (
+        settings.colour
+        and is_birthday()
+        and not has_shown_holiday_gift(app, "birthday")
+    ):
         recipe = get_random_cake_recipe()
         click.echo(
             render_cake_recipe(recipe, occasion="birthday", colour=settings.colour),
             err=True,
             color=settings.colour,
         )
-        mark_holiday_gift_shown("birthday")
+        mark_holiday_gift_shown(app, "birthday")
     elif settings.cake:
         click.echo(
             render_cake_recipe(get_random_cake_recipe(), colour=settings.colour),
@@ -329,14 +363,18 @@ def _serve_easter_eggs(settings: Settings) -> None:
             color=settings.colour,
         )
 
-    if settings.colour and is_christmas() and not has_shown_holiday_gift("christmas"):
+    if (
+        settings.colour
+        and is_christmas()
+        and not has_shown_holiday_gift(app, "christmas")
+    ):
         recipe = get_random_burger_recipe()
         click.echo(
             render_burger_recipe(recipe, occasion="christmas", colour=settings.colour),
             err=True,
             color=settings.colour,
         )
-        mark_holiday_gift_shown("christmas")
+        mark_holiday_gift_shown(app, "christmas")
     elif settings.burger:
         click.echo(
             render_burger_recipe(get_random_burger_recipe(), colour=settings.colour),
@@ -440,13 +478,14 @@ def config_group():
 @click.pass_obj
 def config_show(settings: Settings):
     """Print the resolved configuration."""
-    click.echo(show_config(settings.cfg, settings.config_path))
+    click.echo(show_config(settings.app, settings.cfg, settings.config_path))
 
 
 @config_group.command("init")
-def config_init():
+@click.pass_obj
+def config_init(settings: Settings):
     """Write a default config file to the XDG config directory."""
-    path = write_default_config()
+    path = write_default_config(settings.app)
     click.echo(f"✅ Default config written to: {path}")
 
 
@@ -454,7 +493,7 @@ def config_init():
 @click.pass_obj
 def config_update(settings: Settings):
     """Merge missing keys from the template into your config file (with backup)."""
-    if not update_config(settings.config_path):
+    if not update_config(settings.app, settings.config_path):
         raise SystemExit(ExitCode.FAILURE)
 
 
@@ -481,19 +520,22 @@ _SHELL_CHOICES = [shell.value for shell in Shell]
 
 @main.command()
 @click.argument("shell", type=click.Choice(_SHELL_CHOICES))
-def completions(shell: str):
+@click.pass_context
+def completions(ctx: click.Context, shell: str):
     """Print the shell completion script for SHELL.
 
     Eval it in your shell config, e.g. ``eval "$(five-clis completions bash)"``.
     """
     from click.shell_completion import get_completion_class
 
+    app: AppContext = ctx.meta[_APP_META_KEY]
+
     comp_cls = get_completion_class(Shell(shell))
     comp = comp_cls(
         cli=main,
         ctx_args={},
-        prog_name=BINARY_NAME,
-        complete_var=f"_{ENVVAR_PREFIX}_COMPLETE",
+        prog_name=app.binary_name,
+        complete_var=app.completion_var,
     )
     click.echo(comp.source(), nl=False)
 
@@ -501,7 +543,7 @@ def completions(shell: str):
 # ── Self-update ─────────────────────────────────────────────────────────────
 
 
-def _current_executable_path() -> str:
+def _current_executable_path(app: AppContext) -> str:
     """Resolve the absolute path of the running five-clis executable.
 
     ``sys.argv[0]`` is what the user actually invoked, so prefer it whenever it
@@ -516,7 +558,7 @@ def _current_executable_path() -> str:
     invoked = sys.argv[0]
     if os.sep in invoked and os.path.isfile(invoked):
         return os.path.abspath(invoked)
-    return os.path.abspath(shutil.which(BINARY_NAME) or invoked)
+    return os.path.abspath(shutil.which(app.binary_name) or invoked)
 
 
 @main.command()
@@ -526,12 +568,13 @@ def update(ctx: click.Context):
     # Settings does not exist here (config-free), so use the flag/env decision.
     # None keeps Click's usual tty detection; False strips the escapes.
     colour = None if ctx.meta.get(_COLOUR_META_KEY, True) else False
+    app: AppContext = ctx.meta[_APP_META_KEY]
     click.echo(
         click.style("🔍 Checking for a newer release...", fg="cyan"),
         err=True,
         color=colour,
     )
-    status, current, detail = perform_update(_current_executable_path())
+    status, current, detail = perform_update(app, _current_executable_path(app))
 
     if status is UpdateStatus.UNKNOWN:
         raise click.ClickException("Could not reach GitHub to check for a new release.")

@@ -33,19 +33,18 @@ __all__ = [
     "HANUKKAH_START",
     "HOLI_DATES",
     "HOLI_RAINBOW",
-    "LOG_FILENAME",
     "MID_AUTUMN",
     "NO_COLOUR_ENVVAR",
     "ORANGE_256_COLOUR",
     "PASSOVER_START",
     "PRIDE_RAINBOW",
-    "RELEASE_ASSET_URL",
     "RELEASE_SUMMARY_MAX_BULLETS",
     "RELEASE_SUMMARY_MAX_CHARS",
     "ROSH_HASHANAH",
     "SEASONAL_PALETTES",
     "SUKKOT_START",
     "TTL_SUFFIX_MAP",
+    "UNKNOWN_VERSION",
     "UPDATE_CHECK_REPO",
     "UPDATE_CHECK_TIMEOUT_SECONDS",
     "VERSION_CACHE_FILENAME",
@@ -75,14 +74,12 @@ ENVVAR_PREFIX = "FIVE_CLIS"
 #: from ``ENVVAR_PREFIX``: the name is the same in every CLI.
 NO_COLOUR_ENVVAR = "NO_COLOR"
 
-LOG_FILENAME = f"{APP_NAME}.log"
+#: The version reported when the app is not installed as a distribution.
+UNKNOWN_VERSION = "unknown"
 
 # ── Update checks ──────────────────────────────────────────────────────────
 
 UPDATE_CHECK_REPO = "mrsixw/five-clis"
-RELEASE_ASSET_URL = (
-    f"https://github.com/{UPDATE_CHECK_REPO}/releases/latest/download/{BINARY_NAME}"
-)
 VERSION_CACHE_FILENAME = "latest_version.json"
 VERSION_CACHE_TTL_SECONDS = 86400  # 24 hours
 #: Seconds to wait on the GitHub API when checking for a newer release.
