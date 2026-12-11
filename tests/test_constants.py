@@ -25,6 +25,21 @@ def test_cache_constants():
     assert constants.TTL_SUFFIX_MAP == {"s": 1, "m": 60, "h": 3600}
 
 
+def test_exit_codes_keep_their_conventional_values():
+    # The process-level contract: 0 for success, 1 for failure. These are the
+    # same values utils/exit_codes.sh defines; tests/bats/exit_codes.bats and
+    # install.bats keep the shell side in step.
+    assert constants.ExitCode.OK == 0
+    assert constants.ExitCode.FAILURE == 1
+    assert "ExitCode" in constants.__all__
+
+
+def test_default_cache_ttl_is_the_settings_default():
+    from fiveclis.settings import Settings
+
+    assert Settings().cache_ttl == constants.DEFAULT_CACHE_TTL
+
+
 def test_ui_constants():
     assert len(constants.APP_ITEMS) > 0
     assert "purple" in constants.SEASONAL_PALETTES

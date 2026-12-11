@@ -26,10 +26,14 @@ from .constants import (
     DIWALI,
     EID_AL_ADHA,
     EID_AL_FITR,
+    GRADE_GREEN_BELOW,
+    GRADE_ORANGE_BELOW,
+    GRADE_YELLOW_BELOW,
     HANUKKAH_START,
     HOLI_DATES,
     HOLI_RAINBOW,
     MID_AUTUMN,
+    ORANGE_256_COLOUR,
     PASSOVER_START,
     PRIDE_RAINBOW,
     ROSH_HASHANAH,
@@ -407,12 +411,12 @@ def apply_seasonal_colour(text: str, index: int, calendar: str = "western") -> s
 def colour_grade_number(num: int | float) -> str:
     """Return *num* as a click-styled string graded green/yellow/orange/red."""
     colour: str | int = "red"
-    if num < 10:
+    if num < GRADE_GREEN_BELOW:
         colour = "green"
-    elif num < 20:
+    elif num < GRADE_YELLOW_BELOW:
         colour = "yellow"
-    elif num < 50:
-        colour = 208  # orange (256-colour)
+    elif num < GRADE_ORANGE_BELOW:
+        colour = ORANGE_256_COLOUR
     return click.style(str(num), fg=colour, bold=True)
 
 

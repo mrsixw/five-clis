@@ -9,6 +9,7 @@ parameters.
 import time
 from dataclasses import dataclass, field
 
+from .constants import DEFAULT_CACHE_TTL
 from .ui import Theme, apply_seasonal_colour
 
 __all__ = [
@@ -28,7 +29,7 @@ class Settings:
     seasonal_calendar: str = "western"
     colour: bool = True
     cache_enabled: bool = False
-    cache_ttl: int = 300
+    cache_ttl: int = DEFAULT_CACHE_TTL
     update_check: bool = True
     update_summary: bool = False
     burger: bool = False

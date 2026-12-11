@@ -35,6 +35,7 @@ from .constants import (
     DEFAULT_CACHE_TTL,
     ENVVAR_PREFIX,
     NO_COLOUR_ENVVAR,
+    ExitCode,
 )
 from .logger import configure as configure_logging
 from .settings import Settings
@@ -147,7 +148,10 @@ def resolve_option(flag_value, cfg: dict, key: str, default):
     "--cache-ttl",
     default=None,
     metavar="TTL",
-    help="Cache TTL: seconds (300), or suffixed (5m, 2h). Default: 300.",
+    help=(
+        f"Cache TTL: seconds ({DEFAULT_CACHE_TTL}), or suffixed (5m, 2h). "
+        f"Default: {DEFAULT_CACHE_TTL}."
+    ),
 )
 # ── Updates ─────────────────────────────────────────────────────────────────
 @click.option(
@@ -451,7 +455,7 @@ def config_init():
 def config_update(settings: Settings):
     """Merge missing keys from the template into your config file (with backup)."""
     if not update_config(settings.config_path):
-        raise SystemExit(1)
+        raise SystemExit(ExitCode.FAILURE)
 
 
 # ── Shell completions ───────────────────────────────────────────────────────

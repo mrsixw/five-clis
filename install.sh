@@ -13,10 +13,17 @@ FISH_COMPLETION_DIR="${HOME}/.config/fish/completions"
 # Keep in step with requires-python in pyproject.toml; a bats test checks it.
 readonly MIN_PYTHON_VERSION="3.11"
 
+# Exit codes. Users run this via `curl | bash`, so there is no sibling file to
+# source: these are copies of the names in utils/exit_codes.sh, and a bats test
+# (install.bats) fails if the values drift apart.
+readonly EXIT_OK=0
+readonly EXIT_FAILURE=1
+
 BOLD="\033[1m"
 GREEN="\033[32m"
 YELLOW="\033[33m"
 BLUE="\033[34m"
+RED="\033[31m"
 RESET="\033[0m"
 
 echo -e "${BOLD}${BLUE}🍔 Firing up five-clis...${RESET}"
@@ -54,16 +61,16 @@ python_install_hint() {
 # bare "env: python3: No such file or directory" — or, on an old interpreter, a
 # SyntaxError from inside the zipapp. Neither names the real problem.
 if ! command -v python3 >/dev/null 2>&1; then
-    echo -e "${BOLD}\033[31m❌ ${BINARY_NAME} needs Python ${MIN_PYTHON_VERSION} or newer, but python3 was not found.${RESET}"
+    echo -e "${BOLD}${RED}❌ ${BINARY_NAME} needs Python ${MIN_PYTHON_VERSION} or newer, but python3 was not found.${RESET}"
     echo -e "   $(python_install_hint)"
     echo -e "   Then re-run this installer."
-    exit 1
+    exit "${EXIT_FAILURE}"
 fi
-if ! python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= tuple(map(int, sys.argv[1].split("."))) else 1)' "${MIN_PYTHON_VERSION}" >/dev/null 2>&1; then
-    echo -e "${BOLD}\033[31m❌ ${BINARY_NAME} needs Python ${MIN_PYTHON_VERSION} or newer, but found: $(python3 --version 2>&1).${RESET}"
+if ! python3 -c 'import sys; raise SystemExit(int(sys.argv[2] if sys.version_info >= tuple(map(int, sys.argv[1].split("."))) else sys.argv[3]))' "${MIN_PYTHON_VERSION}" "${EXIT_OK}" "${EXIT_FAILURE}" >/dev/null 2>&1; then
+    echo -e "${BOLD}${RED}❌ ${BINARY_NAME} needs Python ${MIN_PYTHON_VERSION} or newer, but found: $(python3 --version 2>&1).${RESET}"
     echo -e "   $(python_install_hint)"
     echo -e "   Then re-run this installer."
-    exit 1
+    exit "${EXIT_FAILURE}"
 fi
 
 echo -e "${YELLOW}Finding the latest version...${RESET}"
@@ -83,8 +90,8 @@ DOWNLOAD_PATH="${EXECUTABLE_PATH}.tmp.$$"
 trap 'rm -f "${DOWNLOAD_PATH}"' EXIT
 if ! curl -sfL "${RELEASE_BASE_URL}/${BINARY_NAME}" -o "${DOWNLOAD_PATH}"; then
     rm -f "${DOWNLOAD_PATH}"
-    echo -e "${BOLD}\033[31m❌ Failed to download binary from ${RELEASE_BASE_URL}/${BINARY_NAME}.${RESET}"
-    exit 1
+    echo -e "${BOLD}${RED}❌ Failed to download binary from ${RELEASE_BASE_URL}/${BINARY_NAME}.${RESET}"
+    exit "${EXIT_FAILURE}"
 fi
 chmod +x "${DOWNLOAD_PATH}"
 mv -f "${DOWNLOAD_PATH}" "${EXECUTABLE_PATH}"
@@ -219,11 +226,11 @@ resolve_path() {
 # blames the features that appear to be missing: `completions` reports "No such
 # command", `update` rewrites a copy they never invoke. Check what the shell
 # would actually resolve, not merely where we put the file.
-SHADOW_STATUS=0
+SHADOW_STATUS=${EXIT_OK}
 RESOLVED_PATH="$(command -v "${BINARY_NAME}" 2>/dev/null || true)"
 if [ -n "${RESOLVED_PATH}" ] \
     && [ "$(resolve_path "${RESOLVED_PATH}")" != "$(resolve_path "${EXECUTABLE_PATH}")" ]; then
-    echo -e "\n${BOLD}\033[31m❌ Another ${BINARY_NAME} shadows this install.${RESET}"
+    echo -e "\n${BOLD}${RED}❌ Another ${BINARY_NAME} shadows this install.${RESET}"
     echo -e "   ${BOLD}Installed:${RESET} ${EXECUTABLE_PATH}"
     echo -e "   ${BOLD}Shadowed by:${RESET} ${RESOLVED_PATH}  ${YELLOW}← this is what runs${RESET}"
     echo -e "\nThe rogue copy wins because it comes first in your PATH. Until it is"
@@ -233,13 +240,13 @@ if [ -n "${RESOLVED_PATH}" ] \
     echo -e "\nRemove it with:"
     echo -e "  ${BOLD}rm \"${RESOLVED_PATH}\"${RESET}"
     echo -e "then re-run this installer to confirm."
-    SHADOW_STATUS=1
+    SHADOW_STATUS=${EXIT_FAILURE}
 fi
 
 # Suppressed when shadowed: pointing the user at `${BINARY_NAME} --help` directly
 # below a warning that `${BINARY_NAME}` runs something else would be telling them
 # to invoke the very binary we just said is the wrong one.
-if [ "${SHADOW_STATUS}" -eq 0 ]; then
+if [ "${SHADOW_STATUS}" -eq "${EXIT_OK}" ]; then
     echo -e "\n${BOLD}Try running it now:${RESET}"
     echo -e "  ${BINARY_NAME} --help"
 fi
@@ -247,4 +254,4 @@ fi
 # Non-zero when shadowed: the install did put the binary in place, but the
 # command the user is about to type still is not it. Reporting success there is
 # the bug this exits for.
-exit ${SHADOW_STATUS}
+exit "${SHADOW_STATUS}"

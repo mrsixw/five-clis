@@ -1,4 +1,5 @@
 from datetime import timedelta
+from http import HTTPStatus
 
 import pytest
 import requests
@@ -6,6 +7,14 @@ import requests_mock as req_mock
 from freezegun import freeze_time
 
 from fiveclis import updater as upd
+from fiveclis.constants import (
+    DOWNLOAD_CHUNK_SIZE,
+    DOWNLOAD_TIMEOUT_SECONDS,
+    EXECUTABLE_MODE,
+    RELEASE_SUMMARY_MAX_BULLETS,
+    RELEASE_SUMMARY_MAX_CHARS,
+    UPDATE_CHECK_TIMEOUT_SECONDS,
+)
 from fiveclis.updater import UpdateStatus
 
 
@@ -49,6 +58,12 @@ def test_get_release_summary_truncates():
     body = "- " + "x" * 300
     summary = upd.get_release_summary(body, max_chars=50)
     assert len(summary) <= 50
+
+
+def test_get_release_summary_default_cap_is_the_constant():
+    over = "- " + "x" * (RELEASE_SUMMARY_MAX_CHARS + 100)
+    assert len(upd.get_release_summary(over)) == RELEASE_SUMMARY_MAX_CHARS
+    assert upd.get_release_summary(over).endswith("…")
 
 
 def test_get_release_summary_empty():
@@ -104,7 +119,7 @@ def test_perform_update_replaces_the_binary(installed_exe, monkeypatch):
     assert status is UpdateStatus.UPDATED
     assert (current, detail) == ("1.0.0", "2.0.0")
     assert installed_exe.read_bytes() == b"new binary"
-    assert installed_exe.stat().st_mode & 0o755 == 0o755
+    assert installed_exe.stat().st_mode & EXECUTABLE_MODE == EXECUTABLE_MODE
 
 
 def test_perform_update_leaves_no_temp_file_behind(installed_exe, monkeypatch):
@@ -149,7 +164,7 @@ def test_perform_update_download_failure_leaves_binary_untouched(
 def test_perform_update_http_error_leaves_binary_untouched(installed_exe, monkeypatch):
     _pin_versions(monkeypatch, current="1.0.0", latest="2.0.0")
     with req_mock.Mocker() as m:
-        m.get(upd.RELEASE_ASSET_URL, status_code=404)
+        m.get(upd.RELEASE_ASSET_URL, status_code=HTTPStatus.NOT_FOUND)
         status, _current, _detail = upd.perform_update(installed_exe)
     assert status is UpdateStatus.ERROR
     assert installed_exe.read_bytes() == b"old binary"
@@ -204,3 +219,41 @@ def test_perform_update_cleans_up_after_a_keyboard_interrupt(
 
     assert installed_exe.read_bytes() == b"old binary"
     assert [f.name for f in installed_exe.parent.iterdir()] == ["five-clis"]
+
+
+def test_get_release_summary_keeps_at_most_the_bullet_cap():
+    over = RELEASE_SUMMARY_MAX_BULLETS + 1
+    body = "\n".join(f"- item{i}" for i in range(over))
+    summary = upd.get_release_summary(body)
+    assert f"item{RELEASE_SUMMARY_MAX_BULLETS - 1}" in summary
+    assert f"item{RELEASE_SUMMARY_MAX_BULLETS}" not in summary
+
+
+def test_update_check_uses_the_update_check_timeout(tmp_path, monkeypatch):
+    monkeypatch.setattr(upd, "get_cache_dir", lambda: tmp_path)
+    with req_mock.Mocker() as m:
+        m.get(
+            f"https://api.github.com/repos/{upd.UPDATE_CHECK_REPO}/releases/latest",
+            json={"tag_name": "v2.0.0", "body": None},
+        )
+        upd.get_latest_version()
+    assert m.last_request.timeout == UPDATE_CHECK_TIMEOUT_SECONDS
+
+
+def test_download_uses_the_download_timeout(installed_exe, monkeypatch):
+    _pin_versions(monkeypatch, current="1.0.0", latest="2.0.0")
+    with req_mock.Mocker() as m:
+        m.get(upd.RELEASE_ASSET_URL, content=b"new binary")
+        upd.perform_update(installed_exe)
+    assert m.last_request.timeout == DOWNLOAD_TIMEOUT_SECONDS
+
+
+def test_download_larger_than_one_chunk_is_written_whole(installed_exe, monkeypatch):
+    _pin_versions(monkeypatch, current="1.0.0", latest="2.0.0")
+    payload = bytes(range(256)) * (DOWNLOAD_CHUNK_SIZE // 256 * 2 + 1)
+    assert len(payload) > DOWNLOAD_CHUNK_SIZE
+    with req_mock.Mocker() as m:
+        m.get(upd.RELEASE_ASSET_URL, content=payload)
+        status, _current, _detail = upd.perform_update(installed_exe)
+    assert status is UpdateStatus.UPDATED
+    assert installed_exe.read_bytes() == payload

@@ -9,6 +9,10 @@ import click
 
 ROOT = Path(__file__).parent.parent
 
+# A script run from a fresh clone, before the rename: it cannot import the
+# package it is about to rename, so it states its one exit status itself.
+EXIT_FAILURE = 1
+
 _OLD_REPO = "mrsixw/five-clis"
 _OLD_BIN_UPPER = "FIVE_CLIS"
 _OLD_BIN = "five-clis"
@@ -143,7 +147,7 @@ def main(pkg: str, bin_name: str, repo: str) -> None:
             click.echo(f"   {f}")
     else:
         click.echo("⚠️  No files changed — already renamed?")
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
     click.echo(f"""
 ✅ Done! {pkg} / {bin_name} is ready.

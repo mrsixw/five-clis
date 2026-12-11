@@ -76,7 +76,7 @@ docs-lint:
 
 # Static analysis for every shell source.
 shellcheck:
-	uvx --from shellcheck-py==$(SHELLCHECK_VERSION) shellcheck $(SHELL_SOURCES)
+	uvx --from shellcheck-py==$(SHELLCHECK_VERSION) shellcheck -x $(SHELL_SOURCES)
 
 # The shell test suite. bats arrives via npx, exactly as markdownlint-cli2 does
 # above — nothing to install by hand.
