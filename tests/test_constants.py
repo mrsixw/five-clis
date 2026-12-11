@@ -9,13 +9,10 @@ def test_app_identity():
     assert constants.ENVVAR_PREFIX == "FIVE_CLIS"
     assert constants.NO_COLOUR_ENVVAR == "NO_COLOR"
     assert "NO_COLOUR_ENVVAR" in constants.__all__
-    assert constants.LOG_FILENAME == "fiveclis.log"
 
 
 def test_update_constants():
     assert constants.UPDATE_CHECK_REPO == "mrsixw/five-clis"
-    assert constants.RELEASE_ASSET_URL.startswith("https://github.com/")
-    assert constants.RELEASE_ASSET_URL.endswith(f"/download/{constants.BINARY_NAME}")
     assert constants.VERSION_CACHE_FILENAME == "latest_version.json"
     assert constants.VERSION_CACHE_TTL_SECONDS == 86400
 
@@ -34,10 +31,10 @@ def test_exit_codes_keep_their_conventional_values():
     assert "ExitCode" in constants.__all__
 
 
-def test_default_cache_ttl_is_the_settings_default():
+def test_default_cache_ttl_is_the_settings_default(app):
     from fiveclis.settings import Settings
 
-    assert Settings().cache_ttl == constants.DEFAULT_CACHE_TTL
+    assert Settings(app=app).cache_ttl == constants.DEFAULT_CACHE_TTL
 
 
 def test_ui_constants():

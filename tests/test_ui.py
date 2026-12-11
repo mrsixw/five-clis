@@ -251,32 +251,34 @@ def test_render_cake_recipe_birthday_header():
     assert BIRTHDAY_NAME in rendered
 
 
-def test_holiday_gift_state_round_trips(tmp_path):
+def test_holiday_gift_state_round_trips(app, tmp_path):
     today = datetime.date(2026, 12, 25)
-    assert not has_shown_holiday_gift("christmas", today, state_dir=tmp_path)
-    mark_holiday_gift_shown("christmas", today, state_dir=tmp_path)
-    assert has_shown_holiday_gift("christmas", today, state_dir=tmp_path)
+    assert not has_shown_holiday_gift(app, "christmas", today, state_dir=tmp_path)
+    mark_holiday_gift_shown(app, "christmas", today, state_dir=tmp_path)
+    assert has_shown_holiday_gift(app, "christmas", today, state_dir=tmp_path)
 
 
-def test_holiday_gift_state_expires_the_following_year(tmp_path):
+def test_holiday_gift_state_expires_the_following_year(app, tmp_path):
     mark_holiday_gift_shown(
-        "christmas", datetime.date(2026, 12, 25), state_dir=tmp_path
+        app, "christmas", datetime.date(2026, 12, 25), state_dir=tmp_path
     )
     assert not has_shown_holiday_gift(
-        "christmas", datetime.date(2027, 12, 25), state_dir=tmp_path
+        app, "christmas", datetime.date(2027, 12, 25), state_dir=tmp_path
     )
 
 
-def test_holiday_gift_state_events_are_independent(tmp_path):
+def test_holiday_gift_state_events_are_independent(app, tmp_path):
     today = datetime.date(2026, 1, 8)
-    mark_holiday_gift_shown("birthday", today, state_dir=tmp_path)
-    assert not has_shown_holiday_gift("christmas", today, state_dir=tmp_path)
+    mark_holiday_gift_shown(app, "birthday", today, state_dir=tmp_path)
+    assert not has_shown_holiday_gift(app, "christmas", today, state_dir=tmp_path)
 
 
-def test_corrupt_holiday_gift_state_shows_the_gift_again(tmp_path):
+def test_corrupt_holiday_gift_state_shows_the_gift_again(app, tmp_path):
     # Showing a gift twice beats swallowing it for a whole year.
     (tmp_path / "birthday_gift.json").write_text("{not json")
-    assert not has_shown_holiday_gift("birthday", datetime.date(2026, 1, 8), tmp_path)
+    assert not has_shown_holiday_gift(
+        app, "birthday", datetime.date(2026, 1, 8), tmp_path
+    )
 
 
 @pytest.mark.parametrize(

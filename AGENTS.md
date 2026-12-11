@@ -9,6 +9,7 @@
 ## Project Structure
 - `src/fiveclis/` — package source code
   - `cli.py` — Click group entrypoint; subcommands share one `Settings` via `ctx.obj` (replace `greet` with your own commands)
+  - `context.py` — `AppContext`: app identity (names, version, update repo), built once in `cli.py` and passed as the first argument to anything that needs it. Only `cli.py` and `constants.py` may read `APP_NAME`, `BINARY_NAME`, `ENVVAR_PREFIX` or `UPDATE_CHECK_REPO`
   - `settings.py` — `Settings` dataclass resolved from flags + config file, received by subcommands via `@click.pass_obj`
   - `ui.py` — Terminal themes, seasonal colour system (SEASONAL_PALETTES, PRIDE_RAINBOW, HOLI_RAINBOW, THEMES registry)
   - `config.py` — TOML configuration loader

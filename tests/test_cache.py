@@ -41,36 +41,36 @@ def test_parse_ttl_bool_raises():
         cache_mod.parse_ttl(True)
 
 
-def test_write_and_read_cache(tmp_path, monkeypatch):
-    monkeypatch.setattr(cache_mod, "get_cache_dir", lambda: tmp_path)
+def test_write_and_read_cache(app, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     payload = {"answer": 42, "items": ["a", "b"]}
-    cache_mod.write_cache("test_key", payload)
-    result = cache_mod.read_cache("test_key", ttl=3600)
+    cache_mod.write_cache(app, "test_key", payload)
+    result = cache_mod.read_cache(app, "test_key", ttl=3600)
     assert result == payload
 
 
-def test_read_cache_miss_no_file(tmp_path, monkeypatch):
-    monkeypatch.setattr(cache_mod, "get_cache_dir", lambda: tmp_path)
-    assert cache_mod.read_cache("missing_key", ttl=300) is None
+def test_read_cache_miss_no_file(app, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    assert cache_mod.read_cache(app, "missing_key", ttl=300) is None
 
 
-def test_read_cache_expired(tmp_path, monkeypatch):
-    monkeypatch.setattr(cache_mod, "get_cache_dir", lambda: tmp_path)
+def test_read_cache_expired(app, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     payload = {"x": 1}
     with freeze_time("2026-01-01 12:00:00") as frozen:
-        cache_mod.write_cache("expired_key", payload)
-        assert cache_mod.read_cache("expired_key", ttl=300) == payload
+        cache_mod.write_cache(app, "expired_key", payload)
+        assert cache_mod.read_cache(app, "expired_key", ttl=300) == payload
         frozen.tick(timedelta(hours=2))
-        assert cache_mod.read_cache("expired_key", ttl=300) is None
+        assert cache_mod.read_cache(app, "expired_key", ttl=300) is None
 
 
-def test_clear_cache(tmp_path, monkeypatch):
-    monkeypatch.setattr(cache_mod, "get_cache_dir", lambda: tmp_path)
-    cache_mod.write_cache("clear_key", {"v": 1})
-    assert cache_mod.clear_cache("clear_key") is True
-    assert cache_mod.read_cache("clear_key", ttl=3600) is None
+def test_clear_cache(app, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    cache_mod.write_cache(app, "clear_key", {"v": 1})
+    assert cache_mod.clear_cache(app, "clear_key") is True
+    assert cache_mod.read_cache(app, "clear_key", ttl=3600) is None
 
 
-def test_clear_cache_missing_returns_false(tmp_path, monkeypatch):
-    monkeypatch.setattr(cache_mod, "get_cache_dir", lambda: tmp_path)
-    assert cache_mod.clear_cache("nonexistent") is False
+def test_clear_cache_missing_returns_false(app, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    assert cache_mod.clear_cache(app, "nonexistent") is False

@@ -1,0 +1,86 @@
+"""App identity, passed explicitly to every function that needs it.
+
+A library cannot know the name of the app built on it, so the app says who it
+is by building one :class:`AppContext` and handing it to the functions that
+need it, always as the first argument. See ``docs/api/app-context.md``.
+"""
+
+from dataclasses import dataclass
+
+__all__ = [
+    "AppContext",
+]
+
+LOG_FILENAME_SUFFIX = ".log"
+NO_COLOUR_ENVVAR_SUFFIX = "_NO_COLOUR"
+NO_UPDATE_CHECK_ENVVAR_SUFFIX = "_NO_UPDATE_CHECK"
+GITHUB_URL = "https://github.com"
+GITHUB_API_URL = "https://api.github.com"
+
+
+@dataclass(frozen=True)
+class AppContext:
+    """Who the app is: its names, its version and where its releases live.
+
+    Immutable, so one instance can be shared freely, and compared in tests.
+
+    Attributes:
+        app_name: Import name of the app. Names its directories under the XDG
+            cache, config and state roots, its dotfile and its logger.
+        binary_name: The executable, as the user types it.
+        envvar_prefix: Prefix of the app's environment variables, such as
+            ``FIVE_CLIS`` for ``FIVE_CLIS_NO_COLOUR``.
+        version: The app's own installed version, as a plain string.
+        update_repo: ``owner/repo`` on GitHub that publishes releases. ``None``
+            disables update checks and self-update.
+    """
+
+    app_name: str
+    binary_name: str
+    envvar_prefix: str
+    version: str
+    update_repo: str | None = None
+
+    @property
+    def log_filename(self) -> str:
+        """Name of the log file in the state directory."""
+        return f"{self.app_name}{LOG_FILENAME_SUFFIX}"
+
+    @property
+    def no_colour_envvar(self) -> str:
+        """The app's own switch for plain output, such as ``FIVE_CLIS_NO_COLOUR``."""
+        return f"{self.envvar_prefix}{NO_COLOUR_ENVVAR_SUFFIX}"
+
+    @property
+    def no_update_check_envvar(self) -> str:
+        """The app's switch for the update check."""
+        return f"{self.envvar_prefix}{NO_UPDATE_CHECK_ENVVAR_SUFFIX}"
+
+    @property
+    def completion_var(self) -> str:
+        """The variable Click's shell completion script sets, such as ``_FIVE_CLIS_COMPLETE``."""  # noqa: E501
+        return f"_{self.envvar_prefix}_COMPLETE"
+
+    @property
+    def latest_release_api_url(self) -> str | None:
+        """GitHub API endpoint for the latest release, or None without a repo."""
+        if self.update_repo is None:
+            return None
+        return f"{GITHUB_API_URL}/repos/{self.update_repo}/releases/latest"
+
+    @property
+    def latest_release_url(self) -> str | None:
+        """Web page of the latest release, or None without a repo."""
+        if self.update_repo is None:
+            return None
+        return f"{GITHUB_URL}/{self.update_repo}/releases/latest"
+
+    @property
+    def release_asset_url(self) -> str | None:
+        """Download URL of the latest release's binary, or None without a repo."""
+        if self.update_repo is None:
+            return None
+        return (
+            f"{GITHUB_URL}/{self.update_repo}/releases/latest/download/"
+            f"{self.binary_name}"
+        )
