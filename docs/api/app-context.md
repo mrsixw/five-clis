@@ -50,7 +50,7 @@ In a real app, build the context in your `cli.py`, read the version from your ow
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `app_name` | `str` | Import name. Names the directories under the XDG cache, config and state roots, the `.<app_name>.toml` dotfile and the logger. |
+| `app_name` | `str` | Directory and config identity. Names the directories under the XDG cache, config and state roots, the `.<app_name>.toml` dotfile and the logger. |
 | `binary_name` | `str` | The executable as the user types it. Names the release asset and the shell completion program. |
 | `envvar_prefix` | `str` | Prefix of the app's environment variables, such as `FIVE_CLIS`. |
 | `version` | `str` | The app's own installed version. Read it from your own distribution, not the library's. |
@@ -63,7 +63,7 @@ Derived properties, computed from those fields:
 | `log_filename` | `<app_name>.log` |
 | `no_colour_envvar` | `<envvar_prefix>_NO_COLOUR` |
 | `no_update_check_envvar` | `<envvar_prefix>_NO_UPDATE_CHECK` |
-| `completion_var` | `_<envvar_prefix>_COMPLETE`, the variable Click's completion scripts set |
+| `completion_var` | `_<BINARY_NAME>_COMPLETE`, upper-cased with `-` as `_`: the variable Click checks to enter completion mode. It comes from `binary_name`, not `envvar_prefix`. |
 | `latest_release_url` | `https://github.com/<update_repo>/releases/latest` |
 | `latest_release_api_url` | `https://api.github.com/repos/<update_repo>/releases/latest` |
 | `release_asset_url` | `https://github.com/<update_repo>/releases/latest/download/<binary_name>` |

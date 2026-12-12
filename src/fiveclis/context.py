@@ -27,8 +27,9 @@ class AppContext:
     Immutable, so one instance can be shared freely, and compared in tests.
 
     Attributes:
-        app_name: Import name of the app. Names its directories under the XDG
-            cache, config and state roots, its dotfile and its logger.
+        app_name: Directory and config identity of the app. Names its
+            directories under the XDG cache, config and state roots, its
+            dotfile and its logger.
         binary_name: The executable, as the user types it.
         envvar_prefix: Prefix of the app's environment variables, such as
             ``FIVE_CLIS`` for ``FIVE_CLIS_NO_COLOUR``.
@@ -60,8 +61,13 @@ class AppContext:
 
     @property
     def completion_var(self) -> str:
-        """Click's completion variable, such as ``_FIVE_CLIS_COMPLETE``."""
-        return f"{COMPLETION_VAR_PREFIX}{self.envvar_prefix}{COMPLETION_VAR_SUFFIX}"
+        """Click's completion variable, such as ``_FIVE_CLIS_COMPLETE``.
+
+        Click derives it from the invoked binary name, not from the
+        environment variable prefix.
+        """
+        name = f"{COMPLETION_VAR_PREFIX}{self.binary_name}{COMPLETION_VAR_SUFFIX}"
+        return name.replace("-", "_").upper()
 
     @property
     def latest_release_api_url(self) -> str | None:

@@ -206,11 +206,16 @@ def perform_update(
     Returns (status, current_version, detail):
       - UPDATED: executable_path now holds the release named by detail.
       - UP_TO_DATE: current_version already matches or exceeds detail (latest).
-      - UNKNOWN: the latest version could not be determined; detail is None.
+      - UNKNOWN: the latest version could not be determined, or the app has no
+        update repository; detail is None. No request is made in the latter case.
       - ERROR: the download or install failed, or the installed version cannot be
         compared; detail carries the error message.
     """
     current = app.version
+    asset_url = app.release_asset_url
+    if asset_url is None:
+        # No release repository: there is nothing to ask and nothing to fetch.
+        return UpdateStatus.UNKNOWN, current, None
     executable_path = Path(executable_path)
     if executable_path.suffix == ".py":
         # Invoked from a source checkout (python -m <pkg>.cli), not an installed
@@ -240,7 +245,7 @@ def perform_update(
     # leave a half-written binary where the working one used to be.
     try:
         with requests.get(
-            app.release_asset_url, timeout=DOWNLOAD_TIMEOUT_SECONDS, stream=True
+            asset_url, timeout=DOWNLOAD_TIMEOUT_SECONDS, stream=True
         ) as resp:
             resp.raise_for_status()
             atomic_write_stream(

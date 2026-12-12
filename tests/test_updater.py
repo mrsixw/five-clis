@@ -257,6 +257,20 @@ def test_perform_update_cleans_up_after_a_keyboard_interrupt(
     assert [f.name for f in installed_exe.parent.iterdir()] == ["five-clis"]
 
 
+def test_perform_update_without_a_repo_asks_nobody_whatever_the_version(
+    app, installed_exe, tmp_path
+):
+    source = tmp_path / "cli.py"
+    source.write_text("# source\n")
+    bare = replace(app, update_repo=None, version=UNKNOWN_VERSION)
+    with req_mock.Mocker() as m:
+        for target in (installed_exe, source):
+            status, _current, detail = upd.perform_update(bare, target)
+            assert status is UpdateStatus.UNKNOWN
+            assert detail is None
+    assert not m.called
+
+
 def test_perform_update_refuses_a_version_it_cannot_compare(app, installed_exe):
     with req_mock.Mocker() as m:
         status, current, detail = upd.perform_update(
@@ -296,6 +310,7 @@ def test_check_for_update_is_silent_for_an_unknown_version(app):
     with req_mock.Mocker() as m:
         _serve_latest(m, app, "2.0.0")
         assert upd.check_for_update(replace(app, version=UNKNOWN_VERSION)) is None
+    assert not m.called
 
 
 def test_get_release_summary_keeps_at_most_the_bullet_cap():

@@ -1,3 +1,4 @@
+import dataclasses
 import tomllib
 
 import pytest
@@ -109,6 +110,18 @@ def test_key_present_in_file_commented():
 
 def test_key_present_in_file_absent():
     assert not _key_present_in_file("theme", "cache = true\n")
+
+
+def test_update_config_names_the_app_it_belongs_to(app, config_dir, capsys):
+    other = dataclasses.replace(app, binary_name="other-cli", version="7.8.9")
+    assert update_config(other) is False
+    assert "Run other-cli config init" in capsys.readouterr().err
+
+    config_dir.mkdir(parents=True)
+    cfg_file = config_dir / "config.toml"
+    cfg_file.write_text("# minimal config\n")
+    assert update_config(other) is True
+    assert "(other-cli v7.8.9)" in cfg_file.read_text()
 
 
 def test_update_config_no_file(app, config_dir):

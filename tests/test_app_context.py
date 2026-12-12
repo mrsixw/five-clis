@@ -8,13 +8,17 @@ half reads the source with ``ast``: no module but ``cli.py`` and
 
 import ast
 import dataclasses
-import logging
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 
+import click
 import pytest
+from click.testing import CliRunner
 
+from fiveclis import cli as cli_mod
 from fiveclis import xdg
 from fiveclis.cache import read_cache, write_cache
+from fiveclis.constants import UNKNOWN_VERSION
 from fiveclis.context import AppContext
 from fiveclis.logger import configure, get_logger
 
@@ -24,7 +28,7 @@ IDENTITY_CONSTANTS = frozenset(
 )
 #: The modules allowed to read the identity constants: where they are defined,
 #: and the one place the AppContext is built from them.
-ALLOWED_MODULES = frozenset({"cli.py", "constants.py"})
+ALLOWED_MODULES = frozenset({Path("cli.py"), Path("constants.py")})
 
 
 @pytest.fixture
@@ -60,6 +64,50 @@ def test_derived_names(app):
     assert app.no_colour_envvar == "FIVE_CLIS_NO_COLOUR"
     assert app.no_update_check_envvar == "FIVE_CLIS_NO_UPDATE_CHECK"
     assert app.completion_var == "_FIVE_CLIS_COMPLETE"
+
+
+def test_completion_var_follows_the_binary_name_not_the_envvar_prefix(app):
+    differing = dataclasses.replace(app, binary_name="bf", envvar_prefix="BREAKFAST")
+    assert differing.completion_var == "_BF_COMPLETE"
+    assert app.completion_var == "_FIVE_CLIS_COMPLETE"
+
+
+@pytest.mark.parametrize(
+    ("binary_name", "envvar_prefix"),
+    [("five-clis", "FIVE_CLIS"), ("bf", "BREAKFAST"), ("my-tool", "TOOL")],
+)
+def test_click_enters_completion_mode_on_completion_var(
+    app, binary_name, envvar_prefix
+):
+    """The variable is the one Click itself checks, whatever the prefix."""
+    named = dataclasses.replace(
+        app, binary_name=binary_name, envvar_prefix=envvar_prefix
+    )
+
+    @click.group()
+    def tool():
+        """A stand-in command."""
+
+    result = CliRunner().invoke(
+        tool, [], prog_name=binary_name, env={named.completion_var: "bash_source"}
+    )
+    assert "complete -o" in result.output
+
+
+def test_build_app_context_reads_the_installed_version(monkeypatch):
+    monkeypatch.setattr(cli_mod, "pkg_version", lambda _name: "4.5.6")
+    built = cli_mod.build_app_context()
+    assert built.version == "4.5.6"
+    assert built.app_name == "fiveclis"
+    assert built.update_repo == "mrsixw/five-clis"
+
+
+def test_build_app_context_falls_back_when_not_installed(monkeypatch):
+    def not_installed(_name):
+        raise PackageNotFoundError
+
+    monkeypatch.setattr(cli_mod, "pkg_version", not_installed)
+    assert cli_mod.build_app_context().version == UNKNOWN_VERSION
 
 
 def test_derived_release_urls(app):
@@ -114,12 +162,26 @@ def test_each_app_has_its_own_cache(app, other_app, homes):
     assert read_cache(other_app, "key", ttl=60) == {"owner": "second"}
 
 
-def test_each_app_logs_to_its_own_file(app, other_app, homes):
+@pytest.fixture
+def clean_loggers(app, other_app):
+    """Close and detach only the handlers these two apps' loggers gained."""
+    yield
+    for each in (app, other_app):
+        logger = get_logger(each)
+        for handler in list(logger.handlers):
+            handler.flush()
+            handler.close()
+            logger.removeHandler(handler)
+
+
+def test_each_app_logs_to_its_own_file(app, other_app, homes, clean_loggers):
     configure(app)
     configure(other_app)
     get_logger(app).debug("from the first app")
     get_logger(other_app).debug("from the second app")
-    logging.shutdown()
+    for each in (app, other_app):
+        for handler in get_logger(each).handlers:
+            handler.flush()
     first = (homes / "state" / "fiveclis" / "fiveclis.log").read_text()
     second = (homes / "state" / "otherapp" / "otherapp.log").read_text()
     assert "from the first app" in first
@@ -138,8 +200,8 @@ def test_get_logger_is_named_after_the_app(app, other_app):
 def _modules():
     return sorted(
         path
-        for path in PACKAGE.glob("*.py")
-        if path.name != "__init__.py" and path.name not in ALLOWED_MODULES
+        for path in PACKAGE.rglob("*.py")
+        if path.relative_to(PACKAGE) not in ALLOWED_MODULES
     )
 
 
@@ -176,7 +238,7 @@ def _identity_uses(path: Path) -> list[str]:
             found += [
                 f"{path.name}:{node.lineno} imports {alias.name}"
                 for alias in node.names
-                if alias.name in IDENTITY_CONSTANTS
+                if alias.name in IDENTITY_CONSTANTS or alias.name == "*"
             ]
         # constants.APP_NAME  /  fiveclis.constants.APP_NAME
         elif isinstance(node, ast.Attribute) and node.attr in IDENTITY_CONSTANTS:
@@ -186,7 +248,7 @@ def _identity_uses(path: Path) -> list[str]:
     return found
 
 
-@pytest.mark.parametrize("path", _modules(), ids=lambda p: p.name)
+@pytest.mark.parametrize("path", _modules(), ids=lambda p: str(p.relative_to(PACKAGE)))
 def test_only_cli_reads_the_identity_constants(path):
     """Everything else is handed an AppContext instead."""
     assert _identity_uses(path) == []
@@ -202,10 +264,12 @@ def test_the_check_catches_both_spellings(tmp_path):
         "x = constants.BINARY_NAME\n"
         "y = c.ENVVAR_PREFIX\n"
         "z = fiveclis.constants.LOG_FILENAME\n"
+        "from .constants import *\n"
+        "from fiveclis.constants import *\n"
     )
-    assert len(_identity_uses(sneaky)) == 4
+    assert len(_identity_uses(sneaky)) == 6
 
 
 def test_the_allowed_modules_exist():
-    for name in ALLOWED_MODULES:
-        assert (PACKAGE / name).exists()
+    for relative in ALLOWED_MODULES:
+        assert (PACKAGE / relative).exists()
