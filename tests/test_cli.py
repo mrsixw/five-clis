@@ -1,6 +1,8 @@
+import dataclasses
 import re
 
 import pytest
+import requests_mock as req_mock
 from click.testing import CliRunner
 from freezegun import freeze_time
 
@@ -203,6 +205,21 @@ def _stub_update(monkeypatch, status, current="1.0.0", detail="2.0.0"):
     monkeypatch.setattr(
         cli_mod, "_current_executable_path", lambda _app: "/tmp/five-clis"
     )
+
+
+def test_update_without_a_release_repository_says_so(app, monkeypatch):
+    # The one seam where a test may substitute identity: the real CLI always
+    # has a repository, so the only way to run it without one is to change
+    # what build_app_context returns.
+    monkeypatch.setattr(
+        cli_mod, "build_app_context", lambda: dataclasses.replace(app, update_repo=None)
+    )
+    with req_mock.Mocker() as m:
+        result = _invoke("update")
+    assert result.exit_code != ExitCode.OK
+    assert "no release repository" in result.output
+    assert "Could not reach GitHub" not in result.output
+    assert not m.called
 
 
 def test_update_reports_success(monkeypatch):

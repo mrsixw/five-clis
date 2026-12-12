@@ -43,9 +43,9 @@ def get_config_paths(app: AppContext) -> list[Path]:
     """Return config file search paths in priority order (highest → lowest).
 
     Resolution order:
-      1. ./.fiveclis.toml               (current directory)
-      2. ~/.config/fiveclis/config.toml (XDG default)
-      3. ~/.fiveclis.toml               (legacy home directory)
+      1. ./.<app_name>.toml                (current directory)
+      2. ~/.config/<app_name>/config.toml  (XDG default)
+      3. ~/.<app_name>.toml                (legacy home directory)
     """
     return [
         Path.cwd() / f".{app.app_name}.toml",

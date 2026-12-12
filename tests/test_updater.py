@@ -257,6 +257,18 @@ def test_perform_update_cleans_up_after_a_keyboard_interrupt(
     assert [f.name for f in installed_exe.parent.iterdir()] == ["five-clis"]
 
 
+def test_perform_update_refuses_a_version_it_cannot_compare(app, installed_exe):
+    with req_mock.Mocker() as m:
+        status, current, detail = upd.perform_update(
+            replace(app, version=UNKNOWN_VERSION), installed_exe
+        )
+    assert status is UpdateStatus.ERROR
+    assert current == UNKNOWN_VERSION
+    assert "cannot compare" in detail
+    assert not m.called
+    assert installed_exe.read_bytes() == b"old binary"
+
+
 # ── check_for_update ────────────────────────────────────────────────────────
 
 

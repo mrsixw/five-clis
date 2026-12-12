@@ -14,6 +14,8 @@ __all__ = [
 LOG_FILENAME_SUFFIX = ".log"
 NO_COLOUR_ENVVAR_SUFFIX = "_NO_COLOUR"
 NO_UPDATE_CHECK_ENVVAR_SUFFIX = "_NO_UPDATE_CHECK"
+COMPLETION_VAR_PREFIX = "_"
+COMPLETION_VAR_SUFFIX = "_COMPLETE"
 GITHUB_URL = "https://github.com"
 GITHUB_API_URL = "https://api.github.com"
 
@@ -58,8 +60,8 @@ class AppContext:
 
     @property
     def completion_var(self) -> str:
-        """The variable Click's shell completion script sets, such as ``_FIVE_CLIS_COMPLETE``."""  # noqa: E501
-        return f"_{self.envvar_prefix}_COMPLETE"
+        """Click's completion variable, such as ``_FIVE_CLIS_COMPLETE``."""
+        return f"{COMPLETION_VAR_PREFIX}{self.envvar_prefix}{COMPLETION_VAR_SUFFIX}"
 
     @property
     def latest_release_api_url(self) -> str | None:

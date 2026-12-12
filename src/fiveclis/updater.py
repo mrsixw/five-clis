@@ -207,7 +207,8 @@ def perform_update(
       - UPDATED: executable_path now holds the release named by detail.
       - UP_TO_DATE: current_version already matches or exceeds detail (latest).
       - UNKNOWN: the latest version could not be determined; detail is None.
-      - ERROR: the download or install failed; detail carries the error message.
+      - ERROR: the download or install failed, or the installed version cannot be
+        compared; detail carries the error message.
     """
     current = app.version
     executable_path = Path(executable_path)
@@ -219,6 +220,13 @@ def perform_update(
             current,
             f"{executable_path} is a source file, not an installed binary — "
             "install a release before updating.",
+        )
+
+    if not _parse_version_tuple(current):
+        return (
+            UpdateStatus.ERROR,
+            current,
+            f"cannot compare the installed version {current!r} with a release.",
         )
 
     latest = get_latest_version(app)

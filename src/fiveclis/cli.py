@@ -544,7 +544,7 @@ def completions(ctx: click.Context, shell: str):
 
 
 def _current_executable_path(app: AppContext) -> str:
-    """Resolve the absolute path of the running five-clis executable.
+    """Resolve the absolute path of the running app executable.
 
     ``sys.argv[0]`` is what the user actually invoked, so prefer it whenever it
     names a real file: ``./five-clis update`` must update *that* copy, not a
@@ -564,11 +564,16 @@ def _current_executable_path(app: AppContext) -> str:
 @main.command()
 @click.pass_context
 def update(ctx: click.Context):
-    """Download and install the latest five-clis release over this executable."""
+    """Download and install the latest release over this executable."""
     # Settings does not exist here (config-free), so use the flag/env decision.
     # None keeps Click's usual tty detection; False strips the escapes.
     colour = None if ctx.meta.get(_COLOUR_META_KEY, True) else False
     app: AppContext = ctx.meta[_APP_META_KEY]
+    if app.update_repo is None:
+        raise click.ClickException(
+            f"{app.binary_name} has no release repository, so self-update is "
+            "unavailable."
+        )
     click.echo(
         click.style("🔍 Checking for a newer release...", fg="cyan"),
         err=True,
@@ -589,7 +594,7 @@ def update(ctx: click.Context):
         return
 
     click.echo(
-        click.style(f"✅ five-clis has been updated to v{detail}.", fg="green"),
+        click.style(f"✅ {app.binary_name} has been updated to v{detail}.", fg="green"),
         err=True,
         color=colour,
     )
