@@ -11,7 +11,7 @@ import ast
 import dataclasses
 import subprocess
 import sys
-from importlib.metadata import PackageNotFoundError
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import click
@@ -59,10 +59,8 @@ def other_app() -> AppContext:
 @pytest.fixture
 def unconfigured():
     """No identity at all, restored to the test's own afterwards."""
-    previous = current_app()
-    context._reset()
-    yield
-    context._current = previous
+    with override_app(None):
+        yield
 
 
 @pytest.fixture
@@ -126,9 +124,37 @@ def test_completion_var_follows_the_binary_not_the_prefix(not_installed):
 
 
 @pytest.mark.parametrize("name", ["", "   "])
-def test_configure_rejects_an_empty_name(name):
+def test_configure_rejects_a_blank_name(name):
     with pytest.raises(ValueError, match="app_name"):
         configure(name)
+
+
+@pytest.mark.parametrize("field", ["binary_name", "envvar_prefix", "version"])
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_configure_rejects_a_blank_optional_value(field, blank):
+    """An empty string is a mistake, not a request for the default."""
+    with pytest.raises(ValueError, match=field):
+        configure("myapp", **{field: blank})
+
+
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_configure_rejects_a_blank_update_repo(blank):
+    with pytest.raises(ValueError, match="pass None to turn updates off"):
+        configure("myapp", update_repo=blank)
+
+
+@pytest.mark.parametrize(
+    "repo", ["owner", "owner/", "/repo", "a/b/c", "/", "owner repo"]
+)
+def test_configure_rejects_an_update_repo_that_is_not_owner_slash_repo(repo):
+    with pytest.raises(ValueError, match="owner/repo"):
+        configure("myapp", update_repo=repo)
+
+
+def test_a_rejected_configure_leaves_the_identity_alone(app):
+    with pytest.raises(ValueError):
+        configure("")
+    assert current_app() is app
 
 
 def test_last_call_wins(not_installed):
@@ -174,6 +200,13 @@ def test_override_app_restores_the_unconfigured_state(unconfigured, other_app):
         assert current_app() is other_app
     with pytest.raises(AppNotConfiguredError):
         current_app()
+
+
+def test_override_app_none_means_not_configured(app):
+    with override_app(None):
+        with pytest.raises(AppNotConfiguredError):
+            current_app()
+    assert current_app() is app
 
 
 def test_override_app_switches_directories_and_logger(other_app, tmp_path, monkeypatch):
@@ -253,7 +286,8 @@ def test_importing_the_cli_is_the_whole_set_up():
         "from fiveclis import cli\n"
         "from fiveclis.context import current_app\n"
         "app = current_app()\n"
-        "print(app.app_name, app.binary_name, app.envvar_prefix, app.update_repo)\n"
+        "print(app.app_name, app.binary_name, app.envvar_prefix, app.update_repo,"
+        " app.version)\n"
     )
     result = subprocess.run(
         [sys.executable, "-c", program], capture_output=True, text=True, check=True
@@ -263,7 +297,11 @@ def test_importing_the_cli_is_the_whole_set_up():
         BINARY_NAME,
         ENVVAR_PREFIX,
         UPDATE_CHECK_REPO,
+        version(APP_NAME),
     ]
+    # The version is the installed distribution's, so APP_NAME has not drifted
+    # away from the distribution name.
+    assert result.stdout.split()[-1] != UNKNOWN_VERSION
 
 
 # ── Only cli.py names the app ──────────────────────────────────
@@ -322,7 +360,7 @@ def _identity_uses(path: Path) -> list[str]:
 
 @pytest.mark.parametrize("path", _modules(), ids=lambda p: str(p.relative_to(PACKAGE)))
 def test_only_cli_reads_the_identity_constants(path):
-    """Everything else is handed an AppContext instead."""
+    """Everything else asks current_app() instead."""
     assert _identity_uses(path) == []
 
 

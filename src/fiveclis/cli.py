@@ -455,8 +455,7 @@ def config_show(settings: Settings):
 
 
 @config_group.command("init")
-@click.pass_obj
-def config_init(settings: Settings):
+def config_init():
     """Write a default config file to the XDG config directory."""
     path = write_default_config()
     click.echo(f"✅ Default config written to: {path}")

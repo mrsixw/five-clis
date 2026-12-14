@@ -56,7 +56,7 @@ configure(app_name, *, binary_name=None, envvar_prefix=None,
           version=None, update_repo=None) -> AppContext
 ```
 
-Builds the context, stores it as the process-wide identity and returns it. A second call replaces the first: the last call wins. An empty or blank `app_name` raises `ValueError`.
+Builds the context, stores it as the process-wide identity and returns it. A second call replaces the first: the last call wins. A blank `app_name`, or a blank `binary_name`, `envvar_prefix` or `version` that is given, raises `ValueError`: an empty string is a mistake, not a request for the default. So does an `update_repo` that is blank (pass `None` to turn updates off) or is not exactly `owner/repo`.
 
 | Parameter | Meaning | Default when left out |
 | --- | --- | --- |
@@ -98,7 +98,7 @@ A `version` that does not parse as a version, such as the `unknown` used when th
 
 ### `override_app`
 
-`override_app(app)` is a context manager for tests: it sets `app` as the identity inside the block and restores the previous one afterwards, including "not configured", even if the block raises.
+`override_app(app)` is a context manager for tests: it sets `app` as the identity inside the block and restores the previous one afterwards, including "not configured", even if the block raises. `override_app(None)` means "not configured", for testing the error.
 
 ```python
 from dataclasses import replace
@@ -108,7 +108,24 @@ with override_app(replace(current_app(), update_repo=None)):
     ...  # the library sees an app with no release repository
 ```
 
-The template's `tests/conftest.py` has an autouse fixture that runs every test as the five-clis identity, so tests only need `override_app` when they want another one.
+```python
+with override_app(None):
+    with pytest.raises(AppNotConfiguredError):
+        current_app()
+```
+
+## Testing your app
+
+Tests that import a helper module without importing `cli.py` would never see your `configure(...)` call, and would hit `AppNotConfiguredError`. Give the suite an identity with an autouse fixture in `tests/conftest.py`:
+
+```python
+@pytest.fixture(autouse=True)
+def _app_identity():
+    with override_app(AppContext("myapp", "myapp", "MYAPP", "1.0.0")):
+        yield
+```
+
+Keep the real `configure(...)` call in your `cli.py`, not in a package `__init__`: in five-clis the package is also the library, so configuring there would make importing the library set an app identity. The template's own `tests/conftest.py` does exactly this, as the five-clis app.
 
 ## Configuration
 

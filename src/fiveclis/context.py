@@ -31,6 +31,7 @@ COMPLETION_VAR_SUFFIX = "_COMPLETE"
 GITHUB_URL = "https://github.com"
 GITHUB_API_URL = "https://api.github.com"
 ENVVAR_SEPARATOR = "_"
+REPO_SEPARATOR = "/"
 
 
 @dataclass(frozen=True)
@@ -115,6 +116,19 @@ class AppNotConfiguredError(RuntimeError):
 _current: AppContext | None = None
 
 
+def _require_text(name: str, value: str) -> None:
+    if not value.strip():
+        raise ValueError(f"{name} must not be blank")
+
+
+def _require_repo(value: str) -> None:
+    if not value.strip():
+        raise ValueError("update_repo must not be blank; pass None to turn updates off")
+    owner, separator, repo = value.partition(REPO_SEPARATOR)
+    if not (separator and owner and repo) or REPO_SEPARATOR in repo:
+        raise ValueError(f"update_repo must be 'owner/repo', not {value!r}")
+
+
 def configure(
     app_name: str,
     *,
@@ -136,12 +150,22 @@ def configure(
     A second call replaces the first: the last one wins.
 
     Raises:
-        ValueError: *app_name* is empty or blank.
+        ValueError: *app_name*, or a *binary_name*, *envvar_prefix* or
+            *version* that is given, is blank; or *update_repo* is given but
+            is not ``owner/repo``.
     """
     global _current
-    if not app_name or not app_name.strip():
-        raise ValueError("app_name must not be empty")
-    binary = binary_name or app_name
+    _require_text("app_name", app_name)
+    for name, value in (
+        ("binary_name", binary_name),
+        ("envvar_prefix", envvar_prefix),
+        ("version", version),
+    ):
+        if value is not None:
+            _require_text(name, value)
+    if update_repo is not None:
+        _require_repo(update_repo)
+    binary = app_name if binary_name is None else binary_name
     if version is None:
         try:
             version = distribution_version(app_name)
@@ -150,7 +174,11 @@ def configure(
     _current = AppContext(
         app_name=app_name,
         binary_name=binary,
-        envvar_prefix=envvar_prefix or binary.upper().replace("-", ENVVAR_SEPARATOR),
+        envvar_prefix=(
+            binary.upper().replace("-", ENVVAR_SEPARATOR)
+            if envvar_prefix is None
+            else envvar_prefix
+        ),
         version=version,
         update_repo=update_repo,
     )
@@ -172,11 +200,12 @@ def current_app() -> AppContext:
 
 
 @contextmanager
-def override_app(app: AppContext) -> Iterator[AppContext]:
+def override_app(app: AppContext | None) -> Iterator[AppContext | None]:
     """Use *app* as the identity inside the block, then restore the old one.
 
-    For tests. The previous identity comes back even when the block raises,
-    and "not configured" comes back as that.
+    For tests. ``None`` means "not configured", to test the error that gives.
+    The previous identity comes back even when the block raises, and so does
+    "not configured".
     """
     global _current
     previous = _current
@@ -185,9 +214,3 @@ def override_app(app: AppContext) -> Iterator[AppContext]:
         yield app
     finally:
         _current = previous
-
-
-def _reset() -> None:
-    """Forget the configured identity. For tests of the unconfigured state."""
-    global _current
-    _current = None
