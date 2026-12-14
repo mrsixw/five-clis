@@ -6,22 +6,32 @@ The library is being built ([roadmap](../design/library-roadmap.md)), so this gu
 
 ## How the pieces fit
 
-Start from [`AppContext`](app-context.md): one frozen object saying who the app is, built once and passed to everything that needs it. A library cannot know the name of the app built on it, so nothing in the library reads the app's name from a global.
+Start with one line, before anything else in your app runs:
 
-```text
-cli.py builds an AppContext (names, version, update repo)
-  └─ carried to subcommands on Settings, as settings.app
-       ├─ xdg.py      directories and config search paths   <- app
-       ├─ logger.py   get_logger(app), configure(app)       <- app
-       ├─ cache.py    read_cache(app, key, ttl)             <- app
-       ├─ config.py   load_config(app, ...)                 <- app
-       ├─ updater.py  check_for_update(app, ...)            <- app
-       └─ ui.py       once-a-year gift state, per app       <- app
+```python
+from fiveclis.context import configure
+
+configure("myapp")
 ```
 
-Every function that needs identity takes `app` as its first argument. Functions that need none, such as `parse_ttl` and the colour helpers in `ui.py`, do not.
+That is [`AppContext`](app-context.md): who the app is, stored once for the process. A library cannot know the name of the app built on it, so it asks `current_app()` wherever it needs the name, and nothing is passed around.
 
-Two things are not passed in yet: the default config template, which is still written into `config.py` ([issue 90](https://github.com/mrsixw/five-clis/issues/90)), and the values in `constants.py`, which `cli.py` reads to build the `AppContext`.
+```text
+cli.py calls configure("fiveclis", ...) once, at import
+  └─ current_app() is read by
+       ├─ xdg.py      directories and config search paths
+       ├─ logger.py   get_logger(), configure()
+       ├─ cache.py    read_cache(key, ttl)
+       ├─ config.py   load_config(), update_config()
+       ├─ updater.py  check_for_update(), perform_update(path)
+       └─ ui.py       once-a-year gift state
+```
+
+Functions that need no identity, such as `parse_ttl` and the colour helpers in `ui.py`, never touch it. Calling one that does before `configure` raises `AppNotConfiguredError`, with the line to add.
+
+This is one app per process. Tests run as the five-clis app through an autouse fixture, and use `override_app` to run as another.
+
+Two things are not configurable yet: the default config template, which is still written into `config.py` ([issue 90](https://github.com/mrsixw/five-clis/issues/90)), and the values in `constants.py`, which `cli.py` reads to make its `configure` call.
 
 ## What each page covers
 
@@ -36,7 +46,7 @@ Each public part of the library gets one page. Each page has these sections:
 
 | Page | Covers |
 | --- | --- |
-| [AppContext](app-context.md) | Who the app is, passed to everything that needs it |
+| [AppContext](app-context.md) | `configure`, `current_app`, `override_app` and the app's identity |
 
 ## Keeping it current
 

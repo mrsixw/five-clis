@@ -1,62 +1,82 @@
 # AppContext
 
-`fiveclis.context.AppContext` says who the app is: its names, its version and where its releases live. You build one, once, and pass it as the first argument to every library function that needs to know.
+One line of set-up tells the library who your app is:
+
+```python
+from fiveclis.context import configure
+
+configure("myapp")
+```
+
+After that every part of the library that needs your app's name, version or release repository reads it back with `current_app()`. You never pass it around.
 
 ## What it is for
 
-The library puts files under your app's name (`~/.cache/<app>`, `~/.config/<app>`, a log in the state directory), reads your app's own environment variables and looks for your app's releases. It cannot guess any of that, so you say it.
+The library puts files under your app's name (`~/.cache/<app>`, `~/.config/<app>`, a log in the state directory), reads your app's own environment variables and looks for your app's releases. It cannot guess any of that, so you say it once.
 
-Do not use it for settings that come from the user, such as a theme or a cache TTL. Those belong to `Settings`, resolved from flags and the config file, and `Settings` carries the `AppContext` as `settings.app`.
+It is built for one short-lived CLI per process. Do not use it for settings that come from the user, such as a theme or a cache TTL: those belong to `Settings`, resolved from flags and the config file.
 
 ## A worked example
 
 ```python
 from fiveclis.cache import read_cache, write_cache
-from fiveclis.context import AppContext
-from fiveclis.logger import configure, get_logger
+from fiveclis.context import configure, current_app
+from fiveclis.logger import configure as start_logging
+from fiveclis.logger import get_logger
 from fiveclis.updater import check_for_update
 from fiveclis.xdg import get_cache_dir
 
-app = AppContext(
-    app_name="myapp",
-    binary_name="my-app",
-    envvar_prefix="MY_APP",
-    version="0.1.0",
-    update_repo=None,  # no releases to check
-)
+configure("myapp")  # the one line of set-up
 
-configure(app)  # logs to <state dir>/myapp/myapp.log
-get_logger(app).info("starting")
+start_logging()  # logs to <state dir>/myapp/myapp.log
+get_logger().info("starting")
 
-write_cache(app, "greeting", {"text": "hello"})
-print(read_cache(app, "greeting", ttl=60))
-print(get_cache_dir(app).name, app.log_filename, app.no_colour_envvar)
-print(check_for_update(app))
+write_cache("greeting", {"text": "hello"})
+print(read_cache("greeting", ttl=60))
+print(get_cache_dir().name, current_app().log_filename)
+print(check_for_update())  # None: no update_repo was given
 ```
 
 Run with `XDG_CACHE_HOME` and `XDG_STATE_HOME` pointing at a scratch directory, it prints:
 
 ```text
 {'text': 'hello'}
-myapp myapp.log MY_APP_NO_COLOUR
+myapp myapp.log
 None
 ```
 
-In a real app, build the context in your `cli.py`, read the version from your own distribution, and keep it on your `Settings`. `build_app_context` in `src/fiveclis/cli.py` is the template's version.
+In the template app, `src/fiveclis/cli.py` makes the same call once at import time, from `constants.py`, and nothing else in the package names the app.
 
 ## The contract
 
-`AppContext` is a frozen dataclass: build it, do not change it. Two with the same fields compare equal.
+### `configure`
 
-| Field | Type | Meaning |
+```python
+configure(app_name, *, binary_name=None, envvar_prefix=None,
+          version=None, update_repo=None) -> AppContext
+```
+
+Builds the context, stores it as the process-wide identity and returns it. A second call replaces the first: the last call wins. An empty or blank `app_name` raises `ValueError`.
+
+| Parameter | Meaning | Default when left out |
 | --- | --- | --- |
-| `app_name` | `str` | Directory and config identity. Names the directories under the XDG cache, config and state roots, the `.<app_name>.toml` dotfile and the logger. |
-| `binary_name` | `str` | The executable as the user types it. Names the release asset and the shell completion program. |
-| `envvar_prefix` | `str` | Prefix of the app's environment variables, such as `FIVE_CLIS`. |
-| `version` | `str` | The app's own installed version. Read it from your own distribution, not the library's. |
-| `update_repo` | `str` or `None` | `owner/repo` on GitHub that publishes releases. Defaults to `None`. |
+| `app_name` | Directory and config identity. Names the directories under the XDG cache, config and state roots, the `.<app_name>.toml` dotfile and the logger. Required. | none |
+| `binary_name` | The executable as the user types it. Names the release asset and the shell completion program. | `app_name` |
+| `envvar_prefix` | Prefix of the app's environment variables. | `binary_name` upper-cased, `-` as `_`: `my-tool` gives `MY_TOOL` |
+| `version` | The app's own installed version. | The installed version of the distribution named `app_name`, or `unknown` if there is none |
+| `update_repo` | `owner/repo` on GitHub that publishes releases. | `None`, which turns update checks off |
 
-Derived properties, computed from those fields:
+### `current_app`
+
+`current_app() -> AppContext` returns the stored context. Before `configure` has been called it raises `AppNotConfiguredError`:
+
+```text
+call fiveclis.context.configure("<your app name>") once at start-up, before using the library
+```
+
+### `AppContext`
+
+A frozen dataclass with the five fields above. Two with the same fields compare equal. Derived properties:
 
 | Property | Value |
 | --- | --- |
@@ -68,26 +88,27 @@ Derived properties, computed from those fields:
 | `latest_release_api_url` | `https://api.github.com/repos/<update_repo>/releases/latest` |
 | `release_asset_url` | `https://github.com/<update_repo>/releases/latest/download/<binary_name>` |
 
+The three release properties are `None` when `update_repo` is `None`.
+
 ### When `update_repo` is `None`
 
-The app has no GitHub releases to check. Then:
+The app has no GitHub releases to check. Then `get_latest_version()` and `check_for_update()` return `None`, and `perform_update(path)` returns `UpdateStatus.UNKNOWN`, all without making a request. The template's `update` command says the app has no release repository.
 
-- the three release properties are `None`;
-- `get_latest_version(app)` and `check_for_update(app)` return `None` without making a request;
-- `perform_update(app, path)` returns `UpdateStatus.UNKNOWN` without making a request.
+A `version` that does not parse as a version, such as the `unknown` used when the app is not installed as a distribution, makes `check_for_update()` return `None` and `perform_update(path)` return `UpdateStatus.ERROR`, again without a request.
 
-An `app.version` that does not parse as a version, such as the `unknown` that `cli.py` falls back to when the app is not installed, also makes `check_for_update` return `None`.
+### `override_app`
 
-### Where it is accepted
+`override_app(app)` is a context manager for tests: it sets `app` as the identity inside the block and restores the previous one afterwards, including "not configured", even if the block raises.
 
-As the first argument, never as separate strings:
+```python
+from dataclasses import replace
+from fiveclis.context import current_app, override_app
 
-- `xdg`: `get_cache_dir`, `get_config_dir`, `get_config_paths`, `get_state_dir`
-- `logger`: `get_logger`, `configure`
-- `cache`: `read_cache`, `write_cache`, `clear_cache`
-- `config`: `load_config`, `show_config`, `update_config`, `write_default_config`
-- `updater`: `get_latest_version`, `check_for_update`, `perform_update`
-- `ui`: `has_shown_holiday_gift`, `mark_holiday_gift_shown`
+with override_app(replace(current_app(), update_repo=None)):
+    ...  # the library sees an app with no release repository
+```
+
+The template's `tests/conftest.py` has an autouse fixture that runs every test as the five-clis identity, so tests only need `override_app` when they want another one.
 
 ## Configuration
 
@@ -100,4 +121,4 @@ As the first argument, never as separate strings:
 
 The directories also honour the standard `XDG_CACHE_HOME`, `XDG_CONFIG_HOME` and `XDG_STATE_HOME`, which must be absolute paths.
 
-Why identity is passed in and not read from a global: [ADR 0009](../adr/0009-app-identity-via-appcontext.md).
+Why identity is configured once, process-wide, and not passed to every function: [ADR 0009](../adr/0009-app-identity-via-appcontext.md).
