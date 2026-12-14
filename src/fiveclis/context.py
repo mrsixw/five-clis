@@ -1,14 +1,26 @@
-"""App identity, passed explicitly to every function that needs it.
+"""App identity, configured once per process.
 
 A library cannot know the name of the app built on it, so the app says who it
-is by building one :class:`AppContext` and handing it to the functions that
-need it, always as the first argument. See ``docs/api/app-context.md``.
+is with one call, ``configure("myapp")``, before using the library. Everything
+that needs the name, the version or the release repository then asks
+:func:`current_app`. One app per process: the last call to :func:`configure`
+wins. See ``docs/api/app-context.md``.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as distribution_version
+
+from .constants import UNKNOWN_VERSION
 
 __all__ = [
     "AppContext",
+    "AppNotConfiguredError",
+    "configure",
+    "current_app",
+    "override_app",
 ]
 
 LOG_FILENAME_SUFFIX = ".log"
@@ -18,6 +30,7 @@ COMPLETION_VAR_PREFIX = "_"
 COMPLETION_VAR_SUFFIX = "_COMPLETE"
 GITHUB_URL = "https://github.com"
 GITHUB_API_URL = "https://api.github.com"
+ENVVAR_SEPARATOR = "_"
 
 
 @dataclass(frozen=True)
@@ -92,3 +105,89 @@ class AppContext:
             f"{GITHUB_URL}/{self.update_repo}/releases/latest/download/"
             f"{self.binary_name}"
         )
+
+
+class AppNotConfiguredError(RuntimeError):
+    """The library was used before the app said who it is."""
+
+
+#: The one configured identity, or None before :func:`configure` is called.
+_current: AppContext | None = None
+
+
+def configure(
+    app_name: str,
+    *,
+    binary_name: str | None = None,
+    envvar_prefix: str | None = None,
+    version: str | None = None,
+    update_repo: str | None = None,
+) -> AppContext:
+    """Say who the app is, once, at start-up. Returns the context it stored.
+
+    Only *app_name* is required. The rest are derived when left out:
+
+    - *binary_name* is *app_name*.
+    - *envvar_prefix* is *binary_name*, upper-cased with ``-`` as ``_``.
+    - *version* is the installed version of the distribution named *app_name*,
+      or ``unknown`` when there is no such distribution.
+    - *update_repo* is ``None``, which turns update checks off.
+
+    A second call replaces the first: the last one wins.
+
+    Raises:
+        ValueError: *app_name* is empty or blank.
+    """
+    global _current
+    if not app_name or not app_name.strip():
+        raise ValueError("app_name must not be empty")
+    binary = binary_name or app_name
+    if version is None:
+        try:
+            version = distribution_version(app_name)
+        except PackageNotFoundError:
+            version = UNKNOWN_VERSION
+    _current = AppContext(
+        app_name=app_name,
+        binary_name=binary,
+        envvar_prefix=envvar_prefix or binary.upper().replace("-", ENVVAR_SEPARATOR),
+        version=version,
+        update_repo=update_repo,
+    )
+    return _current
+
+
+def current_app() -> AppContext:
+    """Return the configured identity.
+
+    Raises:
+        AppNotConfiguredError: :func:`configure` has not been called.
+    """
+    if _current is None:
+        raise AppNotConfiguredError(
+            'call fiveclis.context.configure("<your app name>") once at '
+            "start-up, before using the library"
+        )
+    return _current
+
+
+@contextmanager
+def override_app(app: AppContext) -> Iterator[AppContext]:
+    """Use *app* as the identity inside the block, then restore the old one.
+
+    For tests. The previous identity comes back even when the block raises,
+    and "not configured" comes back as that.
+    """
+    global _current
+    previous = _current
+    _current = app
+    try:
+        yield app
+    finally:
+        _current = previous
+
+
+def _reset() -> None:
+    """Forget the configured identity. For tests of the unconfigured state."""
+    global _current
+    _current = None

@@ -31,10 +31,10 @@ def test_exit_codes_keep_their_conventional_values():
     assert "ExitCode" in constants.__all__
 
 
-def test_default_cache_ttl_is_the_settings_default(app):
+def test_default_cache_ttl_is_the_settings_default():
     from fiveclis.settings import Settings
 
-    assert Settings(app=app).cache_ttl == constants.DEFAULT_CACHE_TTL
+    assert Settings().cache_ttl == constants.DEFAULT_CACHE_TTL
 
 
 def test_ui_constants():

@@ -10,7 +10,6 @@ import time
 from dataclasses import dataclass, field
 
 from .constants import DEFAULT_CACHE_TTL
-from .context import AppContext
 from .ui import Theme, apply_seasonal_colour
 
 __all__ = [
@@ -22,8 +21,6 @@ __all__ = [
 class Settings:
     """Runtime settings resolved from CLI flags, config file, and defaults."""
 
-    #: Who the app is. Commands pass it on to the functions that need identity.
-    app: AppContext
     cfg: dict = field(default_factory=dict)
     config_path: str | None = None
     theme_name: str = "default"

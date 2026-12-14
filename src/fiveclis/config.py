@@ -12,7 +12,7 @@ else:
     import tomli as tomllib
 
 from .constants import DEFAULT_CACHE_TTL
-from .context import AppContext
+from .context import current_app
 from .fsutil import atomic_write_text
 from .xdg import get_config_dir, get_config_paths
 
@@ -115,7 +115,7 @@ _DEFAULT_CONFIG_CONTENT = f"""\
 """  # noqa: E501 - template lines are written as the user will read them
 
 
-def load_config(app: AppContext, config_path: str | None = None) -> dict:
+def load_config(config_path: str | None = None) -> dict:
     """Load TOML config from *config_path* or the standard XDG search paths.
 
     Returns an empty dict if no config file is found on the search paths.
@@ -128,7 +128,7 @@ def load_config(app: AppContext, config_path: str | None = None) -> dict:
             raise ValueError(f"Config file not found: {config_path}")
         paths = [explicit]
     else:
-        paths = get_config_paths(app)
+        paths = get_config_paths()
 
     for path in paths:
         if path.exists():
@@ -400,12 +400,12 @@ def _place_options(
     raise _ConfigUpdateError("could not find a safe place for the new options")
 
 
-def write_default_config(app: AppContext) -> Path:
+def write_default_config() -> Path:
     """Write the default config to the XDG config directory.
 
     Returns the path written. Raises ``OSError`` on failure.
     """
-    config_dir = get_config_dir(app)
+    config_dir = get_config_dir()
     config_dir.mkdir(parents=True, exist_ok=True)
     config_path = config_dir / "config.toml"
     if not config_path.exists():
@@ -413,13 +413,13 @@ def write_default_config(app: AppContext) -> Path:
     return config_path
 
 
-def show_config(app: AppContext, cfg: dict, config_path: str | None = None) -> str:
+def show_config(cfg: dict, config_path: str | None = None) -> str:
     """Return a human-readable summary of the resolved config."""
     lines = []
     if config_path:
         lines.append(f"Config file: {config_path}")
     else:
-        found = next((p for p in get_config_paths(app) if p.exists()), None)
+        found = next((p for p in get_config_paths() if p.exists()), None)
         lines.append(f"Config file: {found or '(none found)'}")
     lines.append("")
     if cfg:
@@ -467,7 +467,7 @@ def _key_present_in_file(key: str, content: str) -> bool:
     return bool(re.search(pattern, content, re.MULTILINE))
 
 
-def update_config(app: AppContext, config_path: str | None = None) -> bool:
+def update_config(config_path: str | None = None) -> bool:
     """Add any missing options to the existing config file, above its tables.
 
     Resolves the config file using the same priority order as load_config().
@@ -477,14 +477,14 @@ def update_config(app: AppContext, config_path: str | None = None) -> bool:
     if config_path:
         paths = [Path(config_path)]
     else:
-        paths = get_config_paths(app)
+        paths = get_config_paths()
 
     existing_path = next((p for p in paths if p.exists()), None)
 
     if existing_path is None:
         click.echo(
             click.style(
-                f"No config file found. Run {app.binary_name} config init "
+                f"No config file found. Run {current_app().binary_name} config init "
                 "to create one.",
                 fg="red",
                 bold=True,
@@ -538,6 +538,7 @@ def update_config(app: AppContext, config_path: str | None = None) -> bool:
         return True
 
     readable_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    app = current_app()
     separator = (
         f"# --- Added by config update ({app.binary_name} v{app.version})"
         f" on {readable_ts} ---"

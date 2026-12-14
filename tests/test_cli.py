@@ -9,6 +9,7 @@ from freezegun import freeze_time
 from fiveclis import cli as cli_mod
 from fiveclis.cli import main
 from fiveclis.constants import DEFAULT_CACHE_TTL, NO_COLOUR_ENVVAR, ExitCode
+from fiveclis.context import override_app
 
 
 def _invoke(*args, **kwargs):
@@ -37,21 +38,21 @@ def test_help():
 
 
 def test_bare_invocation_runs_greet(monkeypatch):
-    monkeypatch.setattr(cli_mod, "check_for_update", lambda _app, **_kw: None)
+    monkeypatch.setattr(cli_mod, "check_for_update", lambda **_kw: None)
     result = _invoke("--no-colour")
     assert result.exit_code == ExitCode.OK
     assert "Hello" in result.output
 
 
 def test_greet_default(monkeypatch):
-    monkeypatch.setattr(cli_mod, "check_for_update", lambda _app, **_kw: None)
+    monkeypatch.setattr(cli_mod, "check_for_update", lambda **_kw: None)
     result = _invoke("--no-colour", "greet")
     assert result.exit_code == ExitCode.OK
     assert "Hello" in result.output
 
 
 def test_greet_with_name(monkeypatch):
-    monkeypatch.setattr(cli_mod, "check_for_update", lambda _app, **_kw: None)
+    monkeypatch.setattr(cli_mod, "check_for_update", lambda **_kw: None)
     result = _invoke("--no-colour", "greet", "--name", "Alice")
     assert result.exit_code == ExitCode.OK
     assert "Alice" in result.output
@@ -98,14 +99,14 @@ def test_config_init(tmp_path, monkeypatch):
 
 
 def test_config_show(monkeypatch):
-    monkeypatch.setattr(cli_mod, "check_for_update", lambda _app, **_kw: None)
+    monkeypatch.setattr(cli_mod, "check_for_update", lambda **_kw: None)
     result = _invoke("config", "show")
     assert result.exit_code == ExitCode.OK
     assert "Config file" in result.output
 
 
 def test_theme_rainbow(monkeypatch):
-    monkeypatch.setattr(cli_mod, "check_for_update", lambda _app, **_kw: None)
+    monkeypatch.setattr(cli_mod, "check_for_update", lambda **_kw: None)
     result = _invoke("--theme", "rainbow", "greet")
     assert result.exit_code == ExitCode.OK
 
@@ -113,7 +114,7 @@ def test_theme_rainbow(monkeypatch):
 def test_no_update_check_skips_update(monkeypatch):
     called = {"n": 0}
 
-    def counting_check(_app, **kw):
+    def counting_check(**kw):
         called["n"] += 1
         return None
 
@@ -125,7 +126,7 @@ def test_no_update_check_skips_update(monkeypatch):
 def test_update_check_runs_by_default(monkeypatch):
     called = {"n": 0}
 
-    def counting_check(_app, **kw):
+    def counting_check(**kw):
         called["n"] += 1
         return None
 
@@ -137,7 +138,7 @@ def test_update_check_runs_by_default(monkeypatch):
 def test_update_check_not_run_for_config_show(monkeypatch):
     called = {"n": 0}
 
-    def counting_check(_app, **kw):
+    def counting_check(**kw):
         called["n"] += 1
         return None
 
@@ -165,7 +166,7 @@ def test_invalid_cache_ttl_exits_with_error():
 
 
 def test_settings_resolution_config_beats_default(tmp_path, monkeypatch):
-    monkeypatch.setattr(cli_mod, "check_for_update", lambda _app, **_kw: None)
+    monkeypatch.setattr(cli_mod, "check_for_update", lambda **_kw: None)
     cfg = tmp_path / "cfg.toml"
     cfg.write_text('theme = "rainbow"\n"cache-ttl" = "5m"\n')
     result = _invoke("--config", str(cfg), "--no-colour", "greet")
@@ -200,22 +201,17 @@ def test_config_update_up_to_date_exits_0(config_home):
 
 def _stub_update(monkeypatch, status, current="1.0.0", detail="2.0.0"):
     monkeypatch.setattr(
-        cli_mod, "perform_update", lambda _app, _path: (status, current, detail)
+        cli_mod, "perform_update", lambda _path: (status, current, detail)
     )
-    monkeypatch.setattr(
-        cli_mod, "_current_executable_path", lambda _app: "/tmp/five-clis"
-    )
+    monkeypatch.setattr(cli_mod, "_current_executable_path", lambda: "/tmp/five-clis")
 
 
 def test_update_without_a_release_repository_says_so(app, monkeypatch):
-    # The one seam where a test may substitute identity: the real CLI always
-    # has a repository, so the only way to run it without one is to change
-    # what build_app_context returns.
-    monkeypatch.setattr(
-        cli_mod, "build_app_context", lambda: dataclasses.replace(app, update_repo=None)
-    )
-    with req_mock.Mocker() as m:
-        result = _invoke("update")
+    # The real CLI always has a repository, so the only way to run it without
+    # one is to substitute the identity, which is what override_app is for.
+    with override_app(dataclasses.replace(app, update_repo=None)):
+        with req_mock.Mocker() as m:
+            result = _invoke("update")
     assert result.exit_code != ExitCode.OK
     assert "no release repository" in result.output
     assert "Could not reach GitHub" not in result.output
@@ -257,16 +253,16 @@ def test_update_does_not_also_print_the_update_notice(monkeypatch):
     """The trailing 'a new version exists' notice would be noise here."""
     _stub_update(monkeypatch, cli_mod.UpdateStatus.UP_TO_DATE)
     monkeypatch.setattr(
-        cli_mod, "check_for_update", lambda _app, **_kw: "🍟 A fresh order is ready!"
+        cli_mod, "check_for_update", lambda **_kw: "🍟 A fresh order is ready!"
     )
     result = _invoke("--no-colour", "update")
     assert "fresh order" not in result.output
 
 
-def test_current_executable_path_is_absolute(app, monkeypatch):
+def test_current_executable_path_is_absolute(monkeypatch):
     monkeypatch.setattr(cli_mod.shutil, "which", lambda _name: None)
     monkeypatch.setattr(cli_mod.sys, "argv", ["./five-clis"])
-    assert cli_mod._current_executable_path(app).startswith("/")
+    assert cli_mod._current_executable_path().startswith("/")
 
 
 def test_completions_survives_a_broken_config(tmp_path):
@@ -321,7 +317,7 @@ def test_seasonal_calendar_rejects_unknown_values():
 
 
 def _stub_update_check(monkeypatch, calls):
-    def fake(_app, show_summary=False):
+    def fake(show_summary=False):
         calls.append(show_summary)
         notice = "🍟 A fresh order is ready!"
         return notice + "\n  📋 - Did a thing" if show_summary else notice
@@ -383,9 +379,7 @@ def test_update_summary_is_skipped_when_update_check_is_off(monkeypatch):
 @pytest.fixture
 def quiet_updates(monkeypatch):
     """Silence the update notice so easter-egg output stands alone."""
-    monkeypatch.setattr(
-        cli_mod, "check_for_update", lambda _app, show_summary=False: None
-    )
+    monkeypatch.setattr(cli_mod, "check_for_update", lambda show_summary=False: None)
 
 
 @pytest.fixture
@@ -529,7 +523,7 @@ def test_no_update_check_env_any_non_empty_value_suppresses(
     # Presence is the signal, per no-color.org: the value is never parsed.
     calls = []
     monkeypatch.setattr(
-        cli_mod, "check_for_update", lambda _app, show_summary=False: calls.append(1)
+        cli_mod, "check_for_update", lambda show_summary=False: calls.append(1)
     )
     monkeypatch.setenv("FIVE_CLIS_NO_UPDATE_CHECK", value)
     result = _invoke("greet", "--name", "x")
@@ -540,7 +534,7 @@ def test_no_update_check_env_any_non_empty_value_suppresses(
 def test_no_update_check_env_empty_leaves_check_enabled(monkeypatch):
     calls = []
     monkeypatch.setattr(
-        cli_mod, "check_for_update", lambda _app, show_summary=False: calls.append(1)
+        cli_mod, "check_for_update", lambda show_summary=False: calls.append(1)
     )
     monkeypatch.setenv("FIVE_CLIS_NO_UPDATE_CHECK", "")
     result = _invoke("greet", "--name", "x")

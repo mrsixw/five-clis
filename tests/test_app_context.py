@@ -1,13 +1,16 @@
-"""AppContext: its contract, and the rule that identity is passed in, not imported.
+"""AppContext: configure once, read anywhere, and only cli.py names the app.
 
-The first half drives the public functions with two different apps in one
-process, which is the whole point of passing identity explicitly. The second
-half reads the source with ``ast``: no module but ``cli.py`` and
-``constants.py`` may reach for the identity constants.
+The first half drives the public functions: how ``configure`` derives its
+defaults, what ``current_app`` does when nothing is configured, and how
+``override_app`` restores identity. The second half reads the source with
+``ast``: no module but ``cli.py`` and ``constants.py`` may reach for the
+identity constants.
 """
 
 import ast
 import dataclasses
+import subprocess
+import sys
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 
@@ -15,25 +18,35 @@ import click
 import pytest
 from click.testing import CliRunner
 
-from fiveclis import cli as cli_mod
-from fiveclis import xdg
-from fiveclis.cache import read_cache, write_cache
-from fiveclis.constants import UNKNOWN_VERSION
-from fiveclis.context import AppContext
-from fiveclis.logger import configure, get_logger
+from fiveclis import context, xdg
+from fiveclis.constants import (
+    APP_NAME,
+    BINARY_NAME,
+    ENVVAR_PREFIX,
+    UNKNOWN_VERSION,
+    UPDATE_CHECK_REPO,
+)
+from fiveclis.context import (
+    AppContext,
+    AppNotConfiguredError,
+    configure,
+    current_app,
+    override_app,
+)
+from fiveclis.logger import get_logger
 
 PACKAGE = Path(__file__).resolve().parent.parent / "src" / "fiveclis"
 IDENTITY_CONSTANTS = frozenset(
     {"APP_NAME", "BINARY_NAME", "ENVVAR_PREFIX", "LOG_FILENAME", "UPDATE_CHECK_REPO"}
 )
 #: The modules allowed to read the identity constants: where they are defined,
-#: and the one place the AppContext is built from them.
+#: and the one place the app is configured from them.
 ALLOWED_MODULES = frozenset({Path("cli.py"), Path("constants.py")})
 
 
 @pytest.fixture
 def other_app() -> AppContext:
-    """A second app, as a different CLI built on the library would be."""
+    """A second identity, for tests that switch."""
     return AppContext(
         app_name="otherapp",
         binary_name="other-app",
@@ -44,14 +57,136 @@ def other_app() -> AppContext:
 
 
 @pytest.fixture
-def homes(tmp_path, monkeypatch):
-    """Send the XDG cache and state roots into *tmp_path*."""
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    return tmp_path
+def unconfigured():
+    """No identity at all, restored to the test's own afterwards."""
+    previous = current_app()
+    context._reset()
+    yield
+    context._current = previous
 
 
-# ── The contract ───────────────────────────────────────────────────────────
+@pytest.fixture
+def not_installed(monkeypatch):
+    """Make every distribution lookup fail, as for an app that is not installed."""
+
+    def missing(_name):
+        raise PackageNotFoundError
+
+    monkeypatch.setattr(context, "distribution_version", missing)
+
+
+# ── configure ──────────────────────────────────────────────────────────────
+
+
+def test_configure_with_only_a_name_derives_the_rest(not_installed):
+    app = configure("my-tool")
+    assert app == AppContext(
+        app_name="my-tool",
+        binary_name="my-tool",
+        envvar_prefix="MY_TOOL",
+        version=UNKNOWN_VERSION,
+        update_repo=None,
+    )
+
+
+def test_configure_stores_what_it_returns(not_installed):
+    assert configure("anything") is current_app()
+
+
+def test_configure_reads_the_version_of_the_distribution(monkeypatch):
+    monkeypatch.setattr(context, "distribution_version", lambda name: f"9.9.9-{name}")
+    assert configure("myapp").version == "9.9.9-myapp"
+
+
+def test_configure_finds_a_really_installed_distribution():
+    # pytest is installed, so a real lookup works with nothing faked.
+    assert configure("pytest").version != UNKNOWN_VERSION
+
+
+def test_configure_explicit_values_win(not_installed):
+    app = configure(
+        "breakfast",
+        binary_name="bf",
+        envvar_prefix="BREAKFAST",
+        version="2.0.0",
+        update_repo="mrsixw/breakfast",
+    )
+    assert (app.binary_name, app.envvar_prefix) == ("bf", "BREAKFAST")
+    assert (app.version, app.update_repo) == ("2.0.0", "mrsixw/breakfast")
+
+
+def test_envvar_prefix_follows_the_binary_name_when_it_is_not_given(not_installed):
+    assert configure("breakfast", binary_name="bf").envvar_prefix == "BF"
+
+
+def test_completion_var_follows_the_binary_not_the_prefix(not_installed):
+    app = configure("breakfast", binary_name="bf", envvar_prefix="BREAKFAST")
+    assert app.completion_var == "_BF_COMPLETE"
+    assert app.no_colour_envvar == "BREAKFAST_NO_COLOUR"
+
+
+@pytest.mark.parametrize("name", ["", "   "])
+def test_configure_rejects_an_empty_name(name):
+    with pytest.raises(ValueError, match="app_name"):
+        configure(name)
+
+
+def test_last_call_wins(not_installed):
+    configure("first")
+    configure("second")
+    assert current_app().app_name == "second"
+
+
+# ── current_app ────────────────────────────────────────────────────────────
+
+
+def test_current_app_before_configure_says_what_to_call(unconfigured):
+    with pytest.raises(AppNotConfiguredError) as raised:
+        current_app()
+    assert 'fiveclis.context.configure("<your app name>")' in str(raised.value)
+    assert "once at start-up" in str(raised.value)
+
+
+def test_a_library_function_before_configure_fails_the_same_way(unconfigured):
+    with pytest.raises(AppNotConfiguredError):
+        xdg.get_cache_dir()
+
+
+# ── override_app ───────────────────────────────────────────────────────────
+
+
+def test_override_app_restores_the_previous_identity(app, other_app):
+    with override_app(other_app) as inside:
+        assert inside is other_app
+        assert current_app() is other_app
+    assert current_app() is app
+
+
+def test_override_app_restores_after_an_exception(app, other_app):
+    with pytest.raises(RuntimeError):
+        with override_app(other_app):
+            raise RuntimeError("boom")
+    assert current_app() is app
+
+
+def test_override_app_restores_the_unconfigured_state(unconfigured, other_app):
+    with override_app(other_app):
+        assert current_app() is other_app
+    with pytest.raises(AppNotConfiguredError):
+        current_app()
+
+
+def test_override_app_switches_directories_and_logger(other_app, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    assert xdg.get_cache_dir() == tmp_path / "fiveclis"
+    assert get_logger().name == "fiveclis"
+    with override_app(other_app):
+        assert xdg.get_cache_dir() == tmp_path / "otherapp"
+        assert get_logger().name == "otherapp"
+    assert xdg.get_cache_dir() == tmp_path / "fiveclis"
+
+
+# ── The properties ─────────────────────────────────────────────────────────
 
 
 def test_is_frozen(app):
@@ -63,12 +198,6 @@ def test_derived_names(app):
     assert app.log_filename == "fiveclis.log"
     assert app.no_colour_envvar == "FIVE_CLIS_NO_COLOUR"
     assert app.no_update_check_envvar == "FIVE_CLIS_NO_UPDATE_CHECK"
-    assert app.completion_var == "_FIVE_CLIS_COMPLETE"
-
-
-def test_completion_var_follows_the_binary_name_not_the_envvar_prefix(app):
-    differing = dataclasses.replace(app, binary_name="bf", envvar_prefix="BREAKFAST")
-    assert differing.completion_var == "_BF_COMPLETE"
     assert app.completion_var == "_FIVE_CLIS_COMPLETE"
 
 
@@ -92,22 +221,6 @@ def test_click_enters_completion_mode_on_completion_var(
         tool, [], prog_name=binary_name, env={named.completion_var: "bash_source"}
     )
     assert "complete -o" in result.output
-
-
-def test_build_app_context_reads_the_installed_version(monkeypatch):
-    monkeypatch.setattr(cli_mod, "pkg_version", lambda _name: "4.5.6")
-    built = cli_mod.build_app_context()
-    assert built.version == "4.5.6"
-    assert built.app_name == "fiveclis"
-    assert built.update_repo == "mrsixw/five-clis"
-
-
-def test_build_app_context_falls_back_when_not_installed(monkeypatch):
-    def not_installed(_name):
-        raise PackageNotFoundError
-
-    monkeypatch.setattr(cli_mod, "pkg_version", not_installed)
-    assert cli_mod.build_app_context().version == UNKNOWN_VERSION
 
 
 def test_derived_release_urls(app):
@@ -134,67 +247,26 @@ def test_update_repo_defaults_to_none():
     assert bare.update_repo is None
 
 
-# ── Two apps in one process ────────────────────────────────────────────────
+def test_importing_the_cli_is_the_whole_set_up():
+    """A fresh process that only imports cli.py has the app's identity."""
+    program = (
+        "from fiveclis import cli\n"
+        "from fiveclis.context import current_app\n"
+        "app = current_app()\n"
+        "print(app.app_name, app.binary_name, app.envvar_prefix, app.update_repo)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", program], capture_output=True, text=True, check=True
+    )
+    assert result.stdout.split() == [
+        APP_NAME,
+        BINARY_NAME,
+        ENVVAR_PREFIX,
+        UPDATE_CHECK_REPO,
+    ]
 
 
-def test_each_app_gets_its_own_directories(app, other_app, tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    assert xdg.get_cache_dir(app) == tmp_path / "cache" / "fiveclis"
-    assert xdg.get_cache_dir(other_app) == tmp_path / "cache" / "otherapp"
-    assert xdg.get_config_dir(other_app) == tmp_path / "config" / "otherapp"
-    assert xdg.get_state_dir(other_app) == tmp_path / "state" / "otherapp"
-
-
-def test_each_app_has_its_own_config_dotfile(app, other_app, tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    names = {path.name for path in xdg.get_config_paths(other_app)}
-    assert ".otherapp.toml" in names
-    assert ".fiveclis.toml" not in names
-
-
-def test_each_app_has_its_own_cache(app, other_app, homes):
-    write_cache(app, "key", {"owner": "first"})
-    assert read_cache(other_app, "key", ttl=60) is None
-    write_cache(other_app, "key", {"owner": "second"})
-    assert read_cache(app, "key", ttl=60) == {"owner": "first"}
-    assert read_cache(other_app, "key", ttl=60) == {"owner": "second"}
-
-
-@pytest.fixture
-def clean_loggers(app, other_app):
-    """Close and detach only the handlers these two apps' loggers gained."""
-    yield
-    for each in (app, other_app):
-        logger = get_logger(each)
-        for handler in list(logger.handlers):
-            handler.flush()
-            handler.close()
-            logger.removeHandler(handler)
-
-
-def test_each_app_logs_to_its_own_file(app, other_app, homes, clean_loggers):
-    configure(app)
-    configure(other_app)
-    get_logger(app).debug("from the first app")
-    get_logger(other_app).debug("from the second app")
-    for each in (app, other_app):
-        for handler in get_logger(each).handlers:
-            handler.flush()
-    first = (homes / "state" / "fiveclis" / "fiveclis.log").read_text()
-    second = (homes / "state" / "otherapp" / "otherapp.log").read_text()
-    assert "from the first app" in first
-    assert "from the second app" not in first
-    assert "from the second app" in second
-
-
-def test_get_logger_is_named_after_the_app(app, other_app):
-    assert get_logger(app).name == "fiveclis"
-    assert get_logger(other_app).name == "otherapp"
-
-
-# ── Identity is passed in, never imported ──────────────────────────────────
+# ── Only cli.py names the app ──────────────────────────────────
 
 
 def _modules():

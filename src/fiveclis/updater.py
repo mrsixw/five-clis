@@ -18,7 +18,7 @@ from .constants import (
     VERSION_CACHE_FILENAME,
     VERSION_CACHE_TTL_SECONDS,
 )
-from .context import AppContext
+from .context import current_app
 from .fsutil import atomic_write_stream, atomic_write_text
 from .logger import get_logger
 from .xdg import get_cache_dir
@@ -47,9 +47,9 @@ class UpdateStatus(Enum):
     ERROR = auto()
 
 
-def _read_version_cache(app: AppContext) -> dict | None:
+def _read_version_cache() -> dict | None:
     """Return the whole cached update-check record if fresh, else None."""
-    cache_file = get_cache_dir(app) / VERSION_CACHE_FILENAME
+    cache_file = get_cache_dir() / VERSION_CACHE_FILENAME
     try:
         if not cache_file.exists():
             return None
@@ -60,13 +60,13 @@ def _read_version_cache(app: AppContext) -> dict | None:
             return None
         return data
     except (OSError, json.JSONDecodeError, KeyError, ValueError, TypeError) as exc:
-        get_logger(app).debug("version_cache_read_error error=%r", str(exc))
+        get_logger().debug("version_cache_read_error error=%r", str(exc))
         return None
 
 
-def _write_version_cache(app: AppContext, latest_version, release_body=None):
+def _write_version_cache(latest_version, release_body=None):
     try:
-        cache_dir = get_cache_dir(app)
+        cache_dir = get_cache_dir()
         cache_dir.mkdir(parents=True, exist_ok=True)
         payload = {
             "latest_version": latest_version,
@@ -76,19 +76,20 @@ def _write_version_cache(app: AppContext, latest_version, release_body=None):
             payload["release_body"] = release_body
         atomic_write_text(cache_dir / VERSION_CACHE_FILENAME, json.dumps(payload))
     except OSError as exc:
-        get_logger(app).debug("version_cache_write_error error=%r", str(exc))
+        get_logger().debug("version_cache_write_error error=%r", str(exc))
 
 
-def get_latest_version(app: AppContext):
+def get_latest_version():
     """Return the latest released version, or None when it cannot be found.
 
     Always None for an app with no ``update_repo``.
     """
+    app = current_app()
     api_url = app.latest_release_api_url
     if api_url is None:
         return None
-    logger = get_logger(app)
-    cached = _read_version_cache(app)
+    logger = get_logger()
+    cached = _read_version_cache()
     if cached and cached.get("latest_version"):
         return cached["latest_version"]
     try:
@@ -114,7 +115,7 @@ def get_latest_version(app: AppContext):
             elapsed_ms,
             latest,
         )
-        _write_version_cache(app, latest, release_body=release_body)
+        _write_version_cache(latest, release_body=release_body)
         return latest
     except requests.exceptions.RequestException as exc:
         logger.debug("update_check_request_failed error=%r", str(exc))
@@ -168,17 +169,18 @@ def get_release_summary(body: str, max_chars: int = RELEASE_SUMMARY_MAX_CHARS) -
     return summary
 
 
-def check_for_update(app: AppContext, show_summary: bool = False):
+def check_for_update(show_summary: bool = False):
     """Return an update notice if a newer release exists, else None.
 
     None too when the app has no ``update_repo``, or its own version is not
     one that can be compared (such as the ``unknown`` of an uninstalled app).
     """
+    app = current_app()
     current = app.version
     if not _parse_version_tuple(current):
-        get_logger(app).debug("version_not_comparable version=%r", current)
+        get_logger().debug("version_not_comparable version=%r", current)
         return None
-    latest = get_latest_version(app)
+    latest = get_latest_version()
     if not latest:
         return None
     if _is_newer(latest, current):
@@ -188,7 +190,7 @@ def check_for_update(app: AppContext, show_summary: bool = False):
             f"— update at {app.latest_release_url}"
         )
         if show_summary:
-            cached = _read_version_cache(app)
+            cached = _read_version_cache()
             body = cached.get("release_body") if cached else None
             if body:
                 summary = get_release_summary(body)
@@ -199,7 +201,7 @@ def check_for_update(app: AppContext, show_summary: bool = False):
 
 
 def perform_update(
-    app: AppContext, executable_path
+    executable_path,
 ) -> tuple[UpdateStatus, str, str | None]:
     """Download the latest release of the app and replace executable_path in place.
 
@@ -211,6 +213,7 @@ def perform_update(
       - ERROR: the download or install failed, or the installed version cannot be
         compared; detail carries the error message.
     """
+    app = current_app()
     current = app.version
     asset_url = app.release_asset_url
     if asset_url is None:
@@ -234,7 +237,7 @@ def perform_update(
             f"cannot compare the installed version {current!r} with a release.",
         )
 
-    latest = get_latest_version(app)
+    latest = get_latest_version()
     if not latest:
         return UpdateStatus.UNKNOWN, current, None
     if not _is_newer(latest, current):
@@ -254,6 +257,6 @@ def perform_update(
                 mode=EXECUTABLE_MODE,
             )
     except (OSError, requests.exceptions.RequestException) as exc:
-        get_logger(app).debug("perform_update_failed error=%r", str(exc))
+        get_logger().debug("perform_update_failed error=%r", str(exc))
         return UpdateStatus.ERROR, current, str(exc)
     return UpdateStatus.UPDATED, current, latest
