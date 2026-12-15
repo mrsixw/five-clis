@@ -156,9 +156,10 @@ def near(settings, place): ...
 
 `App.command()` makes a command whose function is handed the resolved `Settings` as its first argument. It works with or without brackets, and takes Click's own keywords such as a name.
 
-- **`default=True`** runs that command when the app is invoked with no subcommand. At most one command is the default, and a second raises `ValueError` when it is defined. A default command that has a required argument or option with no default also raises `ValueError`, because it could never run bare.
+- **`default=True`** runs that command when the app is invoked with no subcommand. At most one command is the default, and a second raises `ValueError` when it is defined. A default command that has a required argument or option with no default also raises `ValueError`, because it could never run bare. The check runs again before the default runs, in case a decorator stacked above `@cli.command()` added a parameter.
+- **Names.** A command or group named `config`, `completions` or `update` raises `ValueError` when it is defined, while that built-in's feature is on. The message names the feature to turn off.
 - **With no default**, a bare invocation prints the help and exits 0.
-- **`App.group()`** makes a group, a namespace for commands. Its own function takes no `settings` (a zero-argument function is right). The commands inside it are handed `Settings` just as top-level ones are, and may be `default=True` for the group.
+- **`App.group()`** makes a group, a namespace for commands. Its own function takes no `settings` (a zero-argument function is right). The commands inside it are handed `Settings` just as top-level ones are, and one of them may be `default=True` for the group. A group cannot itself be the default command.
 - **End-of-run chores** run after a command made with `command()` returns normally: the update notice, the whimsy, and the debug summary. They run once per invocation, after the outermost command, however commands chain with `ctx.invoke`. They do not run after a failure, a group callback or a built-in (`config *`, `completions`, `update`).
 
 Commands feed the debug summary through `Settings`: set `settings.items_processed` and add labelled rows to `settings.summary_rows`.
@@ -170,7 +171,7 @@ cli.global_option("--region", default="eu", help="Where to look.")
 cli.global_flag("--json", help="Print results as JSON.")
 ```
 
-`App.global_option(*param_decls, config_key=None, **kwargs)` adds an option before the subcommand, next to the built-ins. `App.global_flag` is the same for an on/off flag. The value ends up in `settings.options`, keyed by the Click parameter name (`settings.options["region"]`), resolved flag, then config file, then default. The config-file key is `config_key`, or the long option's name without its dashes (`region`, `json`).
+`App.global_option(*param_decls, config_key=None, **kwargs)` adds an option before the subcommand, next to the built-ins. `App.global_flag` is the same for an on/off flag. The value ends up in `settings.options`, keyed by the Click parameter name (`settings.options["region"]`), resolved flag, then config file, then default. A value from the config file is converted and checked by the option's own type, so a TTL option set to `"5m"` gives `300` and `"0"` stops the run with `<key> in the config file: ...`. A flag must be a real TOML boolean: the string `"false"` is an error, not quietly true. The config-file key is `config_key`, or the long option's name without its dashes (`region`, `json`).
 
 ### Arguments, options and types
 
@@ -194,7 +195,7 @@ cli.global_flag("--json", help="Print results as JSON.")
 | `app.warn(text, *, nl=True)` | A warning to stderr, in the theme's warn colour. |
 | `app.fail(message, *, code=None, param=None)` | Stops the run. Prints `Error: <message>` to stderr and exits with `code`, or `ExitCode.FAILURE`. With `param="--ttl"` it is a usage error naming the parameter and exits 2, unless `code` is given. |
 
-`info` and `warn` follow the resolved colour setting. Outside a command, or in one that has no `Settings` (such as `update`), they use the flag and environment decision, and then Click's own detection.
+`info` and `warn` follow the resolved colour setting. In a command with no `Settings` (such as `update`), they use the flag and environment decision. Outside any command they honour `NO_COLOR`, and `<PREFIX>_NO_COLOUR` when an app has been configured, and then Click's own detection.
 
 `app.ExitCode` is the library's `ExitCode` (`OK`, `FAILURE`), also importable from `fiveclis.constants`.
 
@@ -202,7 +203,7 @@ cli.global_flag("--json", help="Print results as JSON.")
 
 ## Configuration
 
-The built-in options take their config keys from their names: `theme`, `no-colour`, `cache`, `cache-ttl`, `no-update-check`, `update-summary`, `debug-summary`, and with `WHIMSY` `seasonal-colours` and `seasonal-calendar`. `config init` writes a template that names your app and its environment variables, and `config update` adds any options that are missing from an existing file.
+The built-in options take their config keys from their names: `theme`, `no-colour`, `cache`, `cache-ttl`, `no-update-check`, `update-summary`, `debug-summary`, and with `WHIMSY` `seasonal-colours` and `seasonal-calendar`. `config init` writes a template that names your app and its environment variables, with only the options and section headings of the features you kept, and `config update` adds any of those that are missing from an existing file. Neither writes your own global options, so document those yourself. A misplaced-key warning (an option written below a `[table]`) covers the same keys plus your global options.
 
 | Variable | Effect |
 | --- | --- |

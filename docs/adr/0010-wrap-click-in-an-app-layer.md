@@ -17,7 +17,8 @@ Accepted, 2026-12-15. Extends [ADR 0005](0005-stay-on-click.md).
 3. **Features are opt-out, and whimsy is opt-in.** Each built-in capability is a `Feature`, on by default and removable. Whimsy, which includes seasonal colours, the recipe easter eggs and the gifts, is the exception and is off unless the app asks ([ADR 0004](0004-whimsy-off-by-default.md)). A disabled feature's options and commands do not appear, its config keys are not read, and its `Settings` fields stay inert. `--no-colour` is not a feature, because an app cannot sensibly refuse it.
 4. **End-of-run chores are automatic.** After a command made with `App.command()` returns normally, the update notice, the whimsy and the debug summary run, once, after the outermost command. Authors never call a `finish_run`. Commands feed the debug summary through `Settings`.
 5. **Each app is its own identity.** An `App` keeps the `AppContext` that `configure` returned and runs inside it, so two apps in one process do not see each other.
-6. **Apps add their own global options** with `App.global_option` and `App.global_flag`. Their values land in `Settings.options`, resolved flag, then config file, then default.
+6. **The config template follows the features.** `config init` and `config update` offer only the options of the enabled features, and the layer refuses a user command that would shadow an active built-in, naming the feature to turn off.
+7. **Apps add their own global options** with `App.global_option` and `App.global_flag`. Their values land in `Settings.options`, resolved flag, then config file, then default. A value from the config file goes through the option's own type, and a flag must be a real boolean.
 
 ## Evidence
 
