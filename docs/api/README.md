@@ -2,7 +2,9 @@
 
 How to use the `fiveclis` library, written for a person building a CLI with it. Docstrings remain the line-by-line reference; these pages explain what each part is for and how the parts fit together.
 
-**fiveclis is an extension to [Click](https://click.palletsprojects.com/), not a framework on top of it.** You write an ordinary Click app: a `click.group`, commands with `@click.argument` and `@click.option`, and tests through `CliRunner`. fiveclis adds the batteries: caching, config files, XDG directories, logging, self-update, themes and completions. It never replaces or hides Click, so anything Click's own documentation shows still works, and if you know Click you already know how to write the commands ([ADR 0005](../adr/0005-stay-on-click.md)).
+**fiveclis is an opinionated layer on top of [Click](https://click.palletsprojects.com/).** The aim is that you write your app with fiveclis alone: its own way of declaring the app, commands, arguments and options, printing results and reporting errors, with caching, config files, XDG directories, logging, self-update, themes and completions already wired in. Click stays underneath ([ADR 0005](../adr/0005-stay-on-click.md)), and you can drop down to it for anything fiveclis does not wrap.
+
+That wrapping does not exist yet: it is [issue 110](https://github.com/mrsixw/five-clis/issues/110). Until it lands, an app on the library is a plain Click app that calls the library's functions, as [A whole Click app](app-context.md#a-whole-click-app) shows.
 
 The library is being built ([roadmap](../design/library-roadmap.md)), so this guide grows with it. Today everything is a flat module in `fiveclis`. The subpackages described in [ADR 0008](../adr/0008-subpackages-in-one-distribution.md) arrive with [issue 100](https://github.com/mrsixw/five-clis/issues/100), and these pages will then be updated to the new import paths.
 
@@ -30,8 +32,6 @@ cli.py calls configure("fiveclis", ...) once, at import
 ```
 
 Functions that need no identity, such as `parse_ttl` and the colour helpers in `ui.py`, never touch it. Calling one that does before `configure` raises `AppNotConfiguredError`, with the line to add.
-
-For a whole CLI, with commands, arguments and options, see [A whole Click app](app-context.md#a-whole-click-app).
 
 This is one app per process. Tests run as the five-clis app through an autouse fixture, and use `override_app` to run as another.
 

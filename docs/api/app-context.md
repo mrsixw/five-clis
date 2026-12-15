@@ -49,7 +49,9 @@ In the template app, `src/fiveclis/cli.py` makes the same call once at import ti
 
 ## A whole Click app
 
-fiveclis extends Click rather than replacing it, so a real CLI is an ordinary Click app with `configure` at the top. This one has a global `--config` option and two commands, one taking an argument and two options:
+fiveclis is meant to be an opinionated layer that wraps Click, so you write your app with fiveclis alone and drop down to Click only when you need to. That layer is [issue 110](https://github.com/mrsixw/five-clis/issues/110). Until it lands, a real CLI is a plain [Click](https://click.palletsprojects.com/) app with `configure` at the top, which calls the library's functions.
+
+This one has a global `--config` option and two commands, one of them taking an argument and two options:
 
 ```python
 import click
@@ -65,13 +67,28 @@ configure("myapp")  # before any command runs
 DEFAULT_TTL = "1h"
 
 
+def cache_key(word):
+    """The cache key for WORD, refusing anything but letters."""
+    if not word.isalpha():
+        raise click.BadParameter("letters only", param_hint="WORD")
+    return f"word-{word}"
+
+
 @click.group()
-@click.option("--config", "config_path", metavar="PATH", help="A TOML config file.")
+@click.option(
+    "--config",
+    "config_path",
+    type=click.Path(exists=True, dir_okay=False),
+    help="A TOML config file.",
+)
 @click.pass_context
 def main(ctx, config_path):
     """Look words up, remembering the answers."""
     start_logging()
-    ctx.obj = load_config(config_path)  # {} when there is no config file
+    try:
+        ctx.obj = load_config(config_path)  # {} when there is no config file
+    except ValueError as err:
+        raise click.ClickException(str(err)) from err
 
 
 @main.command()
@@ -81,16 +98,19 @@ def main(ctx, config_path):
 @click.pass_obj
 def lookup(cfg, word, ttl, shout):
     """Look WORD up, from the cache if it is fresh."""
+    key = cache_key(word)
     try:
-        seconds = parse_ttl(ttl or cfg.get("ttl", DEFAULT_TTL))
+        seconds = parse_ttl(ttl if ttl is not None else cfg.get("ttl", DEFAULT_TTL))
     except ValueError as err:
-        raise click.BadParameter(str(err), param_hint="--ttl") from err
+        if ttl is not None:
+            raise click.BadParameter(str(err), param_hint="--ttl") from err
+        raise click.ClickException(f"ttl in the config file: {err}") from err
 
-    entry = read_cache(f"word-{word}", ttl=seconds)
+    entry = read_cache(key, ttl=seconds)
     if entry is None:
         get_logger().info("looking up %s", word)
         entry = {"word": word, "letters": len(word)}
-        write_cache(f"word-{word}", entry)
+        write_cache(key, entry)
         click.echo("(fetched)", err=True)
 
     text = f"{entry['word']} has {entry['letters']} letters"
@@ -101,7 +121,7 @@ def lookup(cfg, word, ttl, shout):
 @click.argument("word")
 def forget(word):
     """Drop WORD from the cache."""
-    click.echo("forgotten" if clear_cache(f"word-{word}") else "not cached")
+    click.echo("forgotten" if clear_cache(cache_key(word)) else "nothing to forget")
 
 
 if __name__ == "__main__":
@@ -116,13 +136,17 @@ $ myapp lookup chips --shout
 CHIPS HAS 5 LETTERS
 $ myapp lookup chips --ttl 0
 Error: Invalid value for --ttl: TTL must be positive, got '0'
+$ myapp lookup ../chips
+Error: Invalid value for WORD: letters only
 $ myapp forget chips
 forgotten
 ```
 
 `(fetched)` goes to stderr and the answer to stdout. A `ttl = "5m"` line in the config file sets the default, and `--ttl` beats it.
 
-Today you wire the global options yourself, as above. The flags and commands five-clis' own `cli.py` adds, such as `--theme`, `--no-colour`, `completions`, `update` and `config`, are not yet reusable. [Issue 110](https://github.com/mrsixw/five-clis/issues/110) makes them a Click group you build your app on, so your commands are all you write.
+`cache_key` is there because the cache does not yet make keys safe, so a key built from user input could reach outside the cache directory ([issue 111](https://github.com/mrsixw/five-clis/issues/111)).
+
+Most of this is plumbing that issue 110 moves into the library: the `--config` option and its errors, logging set-up, turning `ValueError` into a Click error, and the flags and commands five-clis' own [`cli.py`](../../src/fiveclis/cli.py) already has, such as `--theme`, `--no-colour`, `completions`, `update` and `config`. After it, the two commands are what you write.
 
 ## The contract
 
