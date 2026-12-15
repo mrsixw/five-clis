@@ -31,7 +31,7 @@ import shutil
 import sys
 import time
 from collections.abc import Callable, Iterable
-from enum import Enum, StrEnum, auto
+from enum import StrEnum, auto
 from typing import Any, NoReturn
 
 import click
@@ -46,7 +46,13 @@ from .config import (
     write_default_config,
 )
 from .constants import DEFAULT_CACHE_TTL, NO_COLOUR_ENVVAR, ExitCode
-from .context import AppContext, configure, current_app, override_app
+from .context import (
+    AppContext,
+    AppNotConfiguredError,
+    configure,
+    current_app,
+    override_app,
+)
 from .logger import configure as configure_logging
 from .settings import Settings
 from .ui import (
@@ -160,6 +166,24 @@ class Feature(StrEnum):
 #: Seasonal colours, the recipe easter eggs and the gifts count as whimsy.
 DEFAULT_FEATURES = frozenset(Feature) - {Feature.WHIMSY}
 
+#: The built-in commands, and the feature each belongs to.
+BUILT_IN_COMMANDS = {
+    "config": Feature.CONFIG,
+    "completions": Feature.COMPLETIONS,
+    "update": Feature.UPDATES,
+}
+
+#: Config-file options every app has, and those each feature brings. They
+#: decide what ``config init`` writes and which misplaced keys are reported.
+ALWAYS_CONFIG_KEYS = frozenset({"no-colour"})
+FEATURE_CONFIG_KEYS = {
+    Feature.THEMES: frozenset({"theme"}),
+    Feature.WHIMSY: frozenset({"seasonal-colours", "seasonal-calendar"}),
+    Feature.CACHE: frozenset({"cache", "cache-ttl"}),
+    Feature.UPDATES: frozenset({"no-update-check", "update-summary"}),
+    Feature.DEBUG_SUMMARY: frozenset({"debug-summary"}),
+}
+
 
 # ── Small helpers ──────────────────────────────────────────────────────────
 
@@ -200,7 +224,19 @@ def _colour_on() -> bool:
     if settings is not None:
         return settings.colour
     ctx = click.get_current_context(silent=True)
-    return True if ctx is None else ctx.meta.get(COLOUR_META_KEY, True)
+    if ctx is None:
+        return not _environment_asks_for_plain_output()
+    return ctx.meta.get(COLOUR_META_KEY, True)
+
+
+def _environment_asks_for_plain_output() -> bool:
+    """Whether ``NO_COLOR``, or the app's own switch when there is one, is set."""
+    if env_flag_is_set(NO_COLOUR_ENVVAR):
+        return True
+    try:
+        return env_flag_is_set(current_app().no_colour_envvar)
+    except AppNotConfiguredError:
+        return False
 
 
 def _stdout_colour() -> bool | None:
@@ -289,17 +325,20 @@ def _default_of(param: click.Parameter) -> Any:
     return param.to_info_dict()["default"]
 
 
-def _show_default_when_useful(built: click.Parameter, attrs: dict) -> None:
-    """House opinion: show a plain default in ``--help`` unless told not to.
+class _AppOption(click.Option):
+    """A Click option that shows a plain default in ``--help``.
 
-    Decided on the built option, so on/off pairs, counts and flags are
-    recognised however they were spelled.
+    House opinion, applied when the option is built so it holds wherever the
+    decorator sits: an option with a default that is not a flag or a count
+    shows it, unless the caller passed ``show_default`` themselves.
     """
-    if "show_default" in attrs or not isinstance(built, click.Option):
-        return
-    if built.is_flag or built.count or _default_of(built) is None:
-        return
-    built.show_default = True
+
+    def __init__(self, *args: Any, **attrs: Any) -> None:
+        super().__init__(*args, **attrs)
+        if "show_default" in attrs or self.is_flag or self.count:
+            return
+        if _default_of(self) is not None:
+            self.show_default = True
 
 
 def option(*param_decls: str, **attrs: Any) -> Callable:
@@ -308,14 +347,8 @@ def option(*param_decls: str, **attrs: Any) -> Callable:
     An option with a plain default shows it in ``--help``, unless the caller
     passes ``show_default`` themselves.
     """
-    decorator = click.option(*param_decls, **attrs)
-
-    def apply(func: Callable) -> Callable:
-        func = decorator(func)
-        _show_default_when_useful(func.__click_params__[-1], attrs)
-        return func
-
-    return apply
+    attrs.setdefault("cls", _AppOption)
+    return click.option(*param_decls, **attrs)
 
 
 def flag(*param_decls: str, help: str | None = None, **attrs: Any) -> Callable:
@@ -352,8 +385,10 @@ class Choice(click.Choice):
     the choices. Gives the ``str`` as it is spelled in the list.
     """
 
-    def __init__(self, choices: "Iterable[str] | type[Enum]") -> None:
-        if isinstance(choices, type) and issubclass(choices, Enum):
+    def __init__(self, choices: "Iterable[str] | type[StrEnum]") -> None:
+        if isinstance(choices, type):
+            if not issubclass(choices, StrEnum):
+                raise TypeError(f"{choices.__name__} is not a StrEnum class")
             choices = [member.value for member in choices]
         super().__init__(list(choices), case_sensitive=False)
 
@@ -506,14 +541,17 @@ def _config_key_for(param_decls: tuple[str, ...]) -> str:
 # ── End-of-run chores ──────────────────────────────────────────────────────
 
 
-def _warn_misplaced_settings(settings: Settings) -> None:
+def _warn_misplaced_settings(settings: Settings, app: "App") -> None:
     """Say so when a top-level option has landed inside a ``[table]``.
 
     TOML puts every key after a table header into that table, so an option
     written below one is read as part of it, and would otherwise be ignored
     without a word.
     """
-    for table, key in misplaced_settings(settings.cfg):
+    misplaced = misplaced_settings(
+        settings.cfg, app.config_keys(), app.global_config_keys()
+    )
+    for table, key in misplaced:
         warn(
             f"⚠️  '{key}' is inside [{table}], so it is not read as "
             "the top-level option. If you meant the top-level option, move it "
@@ -623,10 +661,14 @@ def _command_function(func: Callable, app: "App") -> Callable:
         ctx = click.get_current_context()
         outermost = not ctx.meta.get(RUNNING_META_KEY)
         ctx.meta[RUNNING_META_KEY] = True
-        result = func(ctx.obj, *args, **kwargs)
-        if outermost and isinstance(ctx.obj, Settings):
-            _finish_run(ctx.obj, app.features)
-        return result
+        try:
+            result = func(ctx.obj, *args, **kwargs)
+            if outermost and isinstance(ctx.obj, Settings):
+                _finish_run(ctx.obj, app.features)
+            return result
+        finally:
+            if outermost:
+                ctx.meta.pop(RUNNING_META_KEY, None)
 
     return wrapper
 
@@ -666,33 +708,33 @@ class _AppCommands:
             return self.command(default=default, **attrs)(args[0])
 
         def decorator(func: Callable) -> click.Command:
-            wrapped = _command_function(func, self._app)
-            cmd = click.command(*args, **attrs)(wrapped)
-            func.__dict__.pop("__click_params__", None)
+            cmd = click.command(*args, **attrs)(func)
+            cmd.callback = _command_function(func, self._app)
             self._register(cmd, default)
             return cmd
 
         return decorator
 
-    def group(self, *args: Any, default: bool = False, **attrs: Any):
+    def group(self, *args: Any, **attrs: Any):
         """Decorator: add a sub-group, a namespace for commands.
 
         The group's own function takes no ``settings``; the commands inside it
-        do. With no subcommand it shows its help, or runs its default.
+        do. With no subcommand it shows its help. Its commands may have a
+        default; the group itself cannot be one.
         """
         if len(args) == 1 and callable(args[0]):
-            return self.group(default=default, **attrs)(args[0])
+            return self.group(**attrs)(args[0])
 
         def decorator(func: Callable) -> click.Group:
             group = click.group(*args, cls=_AppGroup, app=self._app, **attrs)(func)
             group.callback = _group_function(func, group)
-            func.__dict__.pop("__click_params__", None)
-            self._register(group, default)
+            self._register(group, default=False)
             return group
 
         return decorator
 
     def _register(self, cmd: click.Command, default: bool) -> None:
+        self._app.check_name_is_free(cmd, self is self._app)
         if default:
             self._check_can_be_default(cmd)
         self.add_command(cmd)
@@ -705,6 +747,15 @@ class _AppCommands:
                 f"{self._default.name!r} is already the default command, "
                 f"so {cmd.name!r} cannot be as well"
             )
+        self._check_runs_bare(cmd)
+
+    @staticmethod
+    def _check_runs_bare(cmd: click.Command) -> None:
+        """A default command must be runnable with nothing on the command line.
+
+        Checked when it is registered, and again before it runs, because a
+        decorator stacked above ``@cli.command()`` adds its parameters later.
+        """
         for param in cmd.params:
             if param.required and _default_of(param) is None:
                 raise ValueError(
@@ -715,6 +766,7 @@ class _AppCommands:
     def run_bare(self, ctx: click.Context) -> None:
         """Run the default command, or show help when there is none."""
         if self._default is not None:
+            self._check_runs_bare(self._default)
             ctx.invoke(self._default)
             return
         click.echo(ctx.get_help(), color=_stdout_colour())
@@ -754,6 +806,7 @@ class App(_AppCommands, click.Group):
         self.features = features
         self.context = context
         self._global_keys: dict[str, str] = {}
+        self._global_params: dict[str, click.Option] = {}
         super().__init__(
             name=name,
             params=_builtin_options(features, context),
@@ -784,10 +837,10 @@ class App(_AppCommands, click.Group):
         *config_key*, or the long option's name without the dashes.
         """
         key = config_key or _config_key_for(param_decls)
-        built = click.Option(list(param_decls), **attrs)
-        _show_default_when_useful(built, attrs)
+        built = _AppOption(list(param_decls), **attrs)
         self.params.append(built)
         self._global_keys[built.name] = key
+        self._global_params[built.name] = built
         return built
 
     def global_flag(
@@ -801,6 +854,26 @@ class App(_AppCommands, click.Group):
 
     # -- built-in commands -------------------------------------------------
 
+    def check_name_is_free(self, cmd: click.Command, top_level: bool) -> None:
+        """Refuse a top-level command that would shadow an active built-in."""
+        feature = BUILT_IN_COMMANDS.get(cmd.name or "")
+        if top_level and feature in self.features:
+            raise ValueError(
+                f"{cmd.name!r} is a built-in command of the {feature.name} "
+                f"feature; turn that off with features= to define your own"
+            )
+
+    def config_keys(self) -> frozenset[str]:
+        """The config-file options the enabled features offer."""
+        keys = set(ALWAYS_CONFIG_KEYS)
+        for feature in self.features:
+            keys |= FEATURE_CONFIG_KEYS.get(feature, frozenset())
+        return frozenset(keys)
+
+    def global_config_keys(self) -> frozenset[str]:
+        """The config-file keys of the app's own global options."""
+        return frozenset(self._global_keys.values())
+
     def _built_in_command_names(self) -> frozenset[str]:
         names = set()
         if Feature.COMPLETIONS in self.features:
@@ -811,7 +884,7 @@ class App(_AppCommands, click.Group):
 
     def _add_built_in_commands(self) -> None:
         if Feature.CONFIG in self.features:
-            self.add_command(_config_group())
+            self.add_command(_config_group(self))
         if Feature.COMPLETIONS in self.features:
             self.add_command(_completions_command(self))
         if Feature.UPDATES in self.features:
@@ -852,7 +925,7 @@ class App(_AppCommands, click.Group):
             ctx, opts, no_colour, bool(no_update_check), started_at
         )
         ctx.obj = settings
-        _warn_misplaced_settings(settings)
+        _warn_misplaced_settings(settings, self)
         if ctx.invoked_subcommand is None:
             self.run_bare(ctx)
 
@@ -921,11 +994,35 @@ class App(_AppCommands, click.Group):
         """The app's own global options: flag, then config file, then default."""
         resolved = {}
         for name, key in self._global_keys.items():
-            if ctx.get_parameter_source(name) in EXPLICIT_SOURCES:
+            if ctx.get_parameter_source(name) in EXPLICIT_SOURCES or key not in cfg:
                 resolved[name] = opts[name]
             else:
-                resolved[name] = cfg.get(key, opts[name])
+                param = self._global_params[name]
+                resolved[name] = self._from_config(ctx, param, key, cfg[key])
         return resolved
+
+    @staticmethod
+    def _from_config(
+        ctx: click.Context, param: click.Option, key: str, value: Any
+    ) -> Any:
+        """Convert and validate a config-file value as the option's type would.
+
+        A flag takes a real TOML boolean only: the string ``"false"`` is not
+        quietly read as an answer.
+        """
+        if isinstance(param.type, click.types.BoolParamType):
+            if not isinstance(value, bool):
+                raise click.ClickException(
+                    f"{key} in the config file: expected true or false, "
+                    f"not {value!r}"
+                )
+            return value
+        try:
+            return param.type_cast_value(ctx, value)
+        except click.BadParameter as exc:
+            raise click.ClickException(
+                f"{key} in the config file: {exc.message}"
+            ) from exc
 
 
 def new(
@@ -961,7 +1058,7 @@ def new(
 # ── Built-in commands ──────────────────────────────────────────────────────
 
 
-def _config_group() -> click.Group:
+def _config_group(root: App) -> click.Group:
     @click.group(CONFIG_GROUP_NAME)
     def config_group():
         """Manage the configuration file."""
@@ -975,14 +1072,14 @@ def _config_group() -> click.Group:
     @config_group.command("init")
     def config_init():
         """Write a default config file to the XDG config directory."""
-        path = write_default_config()
+        path = write_default_config(root.config_keys())
         click.echo(f"✅ Default config written to: {path}")
 
     @config_group.command("update")
     @click.pass_obj
     def config_update(settings: Settings):
         """Merge missing keys from the template into your config file."""
-        if not update_config(settings.config_path):
+        if not update_config(settings.config_path, root.config_keys()):
             raise SystemExit(ExitCode.FAILURE)
 
     return config_group

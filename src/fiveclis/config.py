@@ -1,6 +1,7 @@
 import math
 import re
 import sys
+from collections.abc import Collection
 from datetime import datetime
 from pathlib import Path
 
@@ -42,6 +43,8 @@ _TRIPLE = 3
 _MAX_EXTRA_QUOTES = 2
 #: A commented-out ``key =`` line; it is an option if the key is a known one.
 _COMMENTED_KEY = re.compile(r"""^#\s*([A-Za-z0-9_-]+|"[^"]*"|'[^']*')\s*=""")
+#: What separates one paragraph of the template from the next.
+_PARAGRAPH_BREAK = "\n\n"
 #: A section heading in the template, such as ``# ----- Display -----``.
 _SECTION_HEADING = re.compile(r"^# [-=]{5,}")
 #: The line ``config update`` writes above the options it adds.
@@ -115,14 +118,35 @@ _CONFIG_TEMPLATE = """\
 """  # noqa: E501 - template lines are written as the user will read them
 
 
-def _default_config_content() -> str:
-    """The template config for the configured app, named as the app names itself."""
+def _default_config_content(keys: Collection[str] | None = None) -> str:
+    """The template config for the configured app, named as the app names itself.
+
+    With *keys*, only the options named there are written, each with its
+    section heading, and a heading with nothing under it is dropped. Without,
+    every option is.
+    """
     app = current_app()
-    return _CONFIG_TEMPLATE.format(
+    content = _CONFIG_TEMPLATE.format(
         binary_name=app.binary_name,
         no_colour_envvar=app.no_colour_envvar,
         default_ttl=DEFAULT_CACHE_TTL,
     )
+    if keys is None:
+        return content
+    kept: list[str] = []
+    pending_heading: str | None = None
+    for paragraph in content.split(_PARAGRAPH_BREAK):
+        if _SECTION_HEADING.match(paragraph):
+            pending_heading = paragraph
+            continue
+        found = _extract_option_blocks(paragraph)
+        if found and found[0][0] not in keys:
+            continue
+        if found and pending_heading is not None:
+            kept.append(pending_heading)
+            pending_heading = None
+        kept.append(paragraph)
+    return _PARAGRAPH_BREAK.join(kept)
 
 
 def load_config(config_path: str | None = None) -> dict:
@@ -154,14 +178,24 @@ def _template_options() -> set[str]:
     return {key for key, _block in _extract_option_blocks(_default_config_content())}
 
 
-def misplaced_settings(cfg: dict) -> list[tuple[str, str]]:
+def misplaced_settings(
+    cfg: dict,
+    keys: Collection[str] | None = None,
+    extra_keys: Collection[str] = (),
+) -> list[tuple[str, str]]:
     """Top-level options that TOML has read as part of a table.
 
     Returns ``(table, key)`` for each one, the table named as it is written
     in its header. A key written after a ``[name]`` or ``[[name]]`` header
     belongs to that table, so an option added below one is ignored.
+
+    Only the template options named in *keys* are checked (all, when None),
+    and the app's own *extra_keys* as well.
     """
     options = _template_options()
+    if keys is not None:
+        options &= set(keys)
+    options |= set(extra_keys)
     found: list[tuple[str, str]] = []
 
     def walk(table: dict, path: tuple[str, ...]) -> None:
@@ -410,8 +444,10 @@ def _place_options(
     raise _ConfigUpdateError("could not find a safe place for the new options")
 
 
-def write_default_config() -> Path:
+def write_default_config(keys: Collection[str] | None = None) -> Path:
     """Write the default config to the XDG config directory.
+
+    *keys* limits the options written; see ``_default_config_content``.
 
     Returns the path written. Raises ``OSError`` on failure.
     """
@@ -419,7 +455,7 @@ def write_default_config() -> Path:
     config_dir.mkdir(parents=True, exist_ok=True)
     config_path = config_dir / "config.toml"
     if not config_path.exists():
-        atomic_write_text(config_path, _default_config_content())
+        atomic_write_text(config_path, _default_config_content(keys))
     return config_path
 
 
@@ -477,9 +513,12 @@ def _key_present_in_file(key: str, content: str) -> bool:
     return bool(re.search(pattern, content, re.MULTILINE))
 
 
-def update_config(config_path: str | None = None) -> bool:
+def update_config(
+    config_path: str | None = None, keys: Collection[str] | None = None
+) -> bool:
     """Add any missing options to the existing config file, above its tables.
 
+    *keys* limits the options offered (all, when None).
     Resolves the config file using the same priority order as load_config().
     Creates a timestamped backup before making any changes. Returns True on
     success (including when already up to date) and False on error.
@@ -525,7 +564,7 @@ def update_config(config_path: str | None = None) -> bool:
         )
         return False
 
-    option_blocks = _extract_option_blocks(_default_config_content())
+    option_blocks = _extract_option_blocks(_default_config_content(keys))
     # Only the part above the first table, and only lines outside any string
     # or array: a key inside a table is not the top-level option, so it must
     # not stop the option being added.
