@@ -24,6 +24,7 @@ commands can be added to it, and ``CliRunner``, shell completion and the man
 page generator work unchanged. See ``docs/api/app.md``.
 """
 
+import datetime
 import functools
 import os
 import pathlib
@@ -224,9 +225,10 @@ def _colour_on() -> bool:
     if settings is not None:
         return settings.colour
     ctx = click.get_current_context(silent=True)
-    if ctx is None:
+    decided = None if ctx is None else ctx.meta.get(COLOUR_META_KEY)
+    if decided is None:
         return not _environment_asks_for_plain_output()
-    return ctx.meta.get(COLOUR_META_KEY, True)
+    return decided
 
 
 def _environment_asks_for_plain_output() -> bool:
@@ -734,7 +736,6 @@ class _AppCommands:
         return decorator
 
     def _register(self, cmd: click.Command, default: bool) -> None:
-        self._app.check_name_is_free(cmd, self is self._app)
         if default:
             self._check_can_be_default(cmd)
         self.add_command(cmd)
@@ -836,12 +837,27 @@ class App(_AppCommands, click.Group):
         name, resolved flag, then config file, then default. The config key is
         *config_key*, or the long option's name without the dashes.
         """
+        if attrs.get("required") or attrs.get("expose_value") is False:
+            raise ValueError(
+                "a global option cannot be required or hidden from settings: "
+                "it must be able to come from the config file, and completions "
+                "and update run without it"
+            )
         key = config_key or _config_key_for(param_decls)
-        built = _AppOption(list(param_decls), **attrs)
+        built = attrs.pop("cls", _AppOption)(list(param_decls), **attrs)
+        self._check_global_is_free(built, key)
         self.params.append(built)
         self._global_keys[built.name] = key
         self._global_params[built.name] = built
         return built
+
+    def _check_global_is_free(self, built: click.Option, key: str) -> None:
+        taken_names = {param.name for param in self.params}
+        if built.name in taken_names:
+            raise ValueError(f"the option name {built.name!r} is already in use")
+        taken_keys = self.config_keys() | self.global_config_keys()
+        if key in taken_keys:
+            raise ValueError(f"the config key {key!r} is already in use")
 
     def global_flag(
         self, *param_decls: str, config_key: str | None = None, **attrs: Any
@@ -854,14 +870,16 @@ class App(_AppCommands, click.Group):
 
     # -- built-in commands -------------------------------------------------
 
-    def check_name_is_free(self, cmd: click.Command, top_level: bool) -> None:
-        """Refuse a top-level command that would shadow an active built-in."""
-        feature = BUILT_IN_COMMANDS.get(cmd.name or "")
-        if top_level and feature in self.features:
+    def add_command(self, cmd: click.Command, name: str | None = None) -> None:
+        """Add a command, refusing a name an active built-in already has."""
+        feature = BUILT_IN_COMMANDS.get(name or cmd.name or "")
+        if feature in self.features:
             raise ValueError(
-                f"{cmd.name!r} is a built-in command of the {feature.name} "
-                f"feature; turn that off with features= to define your own"
+                f"{name or cmd.name!r} is a built-in command of the "
+                f"{feature.name} feature; turn that off with features= to "
+                f"define your own"
             )
+        super().add_command(cmd, name)
 
     def config_keys(self) -> frozenset[str]:
         """The config-file options the enabled features offer."""
@@ -884,11 +902,11 @@ class App(_AppCommands, click.Group):
 
     def _add_built_in_commands(self) -> None:
         if Feature.CONFIG in self.features:
-            self.add_command(_config_group(self))
+            click.Group.add_command(self, _config_group(self))
         if Feature.COMPLETIONS in self.features:
-            self.add_command(_completions_command(self))
+            click.Group.add_command(self, _completions_command(self))
         if Feature.UPDATES in self.features:
-            self.add_command(_update_command())
+            click.Group.add_command(self, _update_command())
 
     # -- the group callback ------------------------------------------------
 
@@ -1005,24 +1023,42 @@ class App(_AppCommands, click.Group):
     def _from_config(
         ctx: click.Context, param: click.Option, key: str, value: Any
     ) -> Any:
-        """Convert and validate a config-file value as the option's type would.
+        """Read a config-file value as if it had been typed on the command line.
 
-        A flag takes a real TOML boolean only: the string ``"false"`` is not
-        quietly read as an answer.
+        A flag takes a real TOML boolean only. Any other option takes a string,
+        a number, or (for an option that takes several) a list of them, which
+        become text and go through the option's type and callback. A boolean, a
+        table, a date or time, or a list where one value is wanted is an error.
         """
-        if isinstance(param.type, click.types.BoolParamType):
-            if not isinstance(value, bool):
-                raise click.ClickException(
-                    f"{key} in the config file: expected true or false, "
-                    f"not {value!r}"
-                )
-            return value
         try:
-            return param.type_cast_value(ctx, value)
+            if isinstance(param.type, click.types.BoolParamType):
+                if not isinstance(value, bool):
+                    raise click.BadParameter(f"expected true or false, not {value!r}")
+                return value
+            wants_list = param.multiple or param.nargs != 1
+            return param.process_value(ctx, _config_as_text(value, wants_list))
         except click.BadParameter as exc:
             raise click.ClickException(
                 f"{key} in the config file: {exc.message}"
             ) from exc
+
+
+def _is_nested(item: Any) -> bool:
+    return isinstance(item, list)
+
+
+def _config_as_text(value: Any, wants_list: bool) -> Any:
+    """A config value as the text the command line would have given.
+
+    Raises ``click.BadParameter`` for a value that has no command-line spelling.
+    """
+    if isinstance(value, list):
+        if not wants_list:
+            raise click.BadParameter("expected one value, not a list")
+        return [_config_as_text(item, wants_list=_is_nested(item)) for item in value]
+    if isinstance(value, bool | dict | datetime.date | datetime.time):
+        raise click.BadParameter(f"expected a string or number, not {value!r}")
+    return str(value)
 
 
 def new(

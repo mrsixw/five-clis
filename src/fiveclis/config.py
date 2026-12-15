@@ -146,7 +146,7 @@ def _default_config_content(keys: Collection[str] | None = None) -> str:
             kept.append(pending_heading)
             pending_heading = None
         kept.append(paragraph)
-    return _PARAGRAPH_BREAK.join(kept)
+    return _PARAGRAPH_BREAK.join(kept).rstrip("\n") + "\n"
 
 
 def load_config(config_path: str | None = None) -> dict:
