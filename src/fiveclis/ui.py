@@ -41,7 +41,7 @@ from .constants import (
     SUKKOT_START,
 )
 from .fsutil import atomic_write_text
-from .logger import logger
+from .logger import get_logger
 from .xdg import get_state_dir
 
 __all__ = [
@@ -544,7 +544,9 @@ def _gift_state_file(event: str, state_dir: Path | None = None) -> Path:
 
 
 def has_shown_holiday_gift(
-    event: str, today: datetime.date | None = None, state_dir: Path | None = None
+    event: str,
+    today: datetime.date | None = None,
+    state_dir: Path | None = None,
 ) -> bool:
     """Return True if *event*'s gift has already been shown this year."""
     current = today or datetime.date.today()
@@ -555,14 +557,18 @@ def has_shown_holiday_gift(
         data = json.loads(state_file.read_text())
         return data.get("year") == current.year
     except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
-        logger.debug("holiday_gift_state_read_error event=%r error=%r", event, str(exc))
+        get_logger().debug(
+            "holiday_gift_state_read_error event=%r error=%r", event, str(exc)
+        )
         # Unreadable state means we cannot prove it was shown. Showing a gift
         # twice is a far better failure than swallowing it for a whole year.
         return False
 
 
 def mark_holiday_gift_shown(
-    event: str, today: datetime.date | None = None, state_dir: Path | None = None
+    event: str,
+    today: datetime.date | None = None,
+    state_dir: Path | None = None,
 ) -> None:
     """Record that *event*'s gift was shown this year."""
     current = today or datetime.date.today()
@@ -574,6 +580,6 @@ def mark_holiday_gift_shown(
             json.dumps({"year": current.year, "date": current.isoformat()}),
         )
     except OSError as exc:
-        logger.debug(
+        get_logger().debug(
             "holiday_gift_state_write_error event=%r error=%r", event, str(exc)
         )

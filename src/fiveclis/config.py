@@ -2,8 +2,6 @@ import math
 import re
 import sys
 from datetime import datetime
-from importlib.metadata import PackageNotFoundError
-from importlib.metadata import version as pkg_version
 from pathlib import Path
 
 import click
@@ -13,7 +11,8 @@ if sys.version_info >= (3, 11):
 else:
     import tomli as tomllib
 
-from .constants import APP_NAME, DEFAULT_CACHE_TTL
+from .constants import DEFAULT_CACHE_TTL
+from .context import current_app
 from .fsutil import atomic_write_text
 from .xdg import get_config_dir, get_config_paths
 
@@ -485,7 +484,8 @@ def update_config(config_path: str | None = None) -> bool:
     if existing_path is None:
         click.echo(
             click.style(
-                "No config file found. Run five-clis config init to create one.",
+                f"No config file found. Run {current_app().binary_name} config init "
+                "to create one.",
                 fg="red",
                 bold=True,
             ),
@@ -537,14 +537,11 @@ def update_config(config_path: str | None = None) -> bool:
         )
         return True
 
-    try:
-        _version = pkg_version(APP_NAME)
-    except PackageNotFoundError:
-        _version = "unknown"
-
     readable_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    app = current_app()
     separator = (
-        f"# --- Added by config update (five-clis v{_version}) on {readable_ts} ---"
+        f"# --- Added by config update ({app.binary_name} v{app.version})"
+        f" on {readable_ts} ---"
     )
 
     # Above the first table: an option added after a [name] header would

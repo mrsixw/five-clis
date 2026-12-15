@@ -5,7 +5,7 @@ import click
 
 from .constants import TTL_SUFFIX_MAP
 from .fsutil import atomic_write_text
-from .logger import logger
+from .logger import get_logger
 from .xdg import get_cache_dir
 
 __all__ = [
@@ -55,6 +55,7 @@ def parse_ttl(value: str | int) -> int:
 
 def read_cache(key: str, ttl: int) -> dict | None:
     """Return cached data for *key* if present and within *ttl* seconds, else None."""
+    logger = get_logger()
     path = get_cache_dir() / f"{key}.json"
     try:
         if not path.exists():
@@ -81,6 +82,7 @@ def read_cache(key: str, ttl: int) -> dict | None:
 
 def write_cache(key: str, payload: dict | list) -> None:
     """Write *payload* to disk cache under *key*."""
+    logger = get_logger()
     try:
         cache_dir = get_cache_dir()
         cache_dir.mkdir(parents=True, exist_ok=True)
@@ -101,6 +103,7 @@ def write_cache(key: str, payload: dict | list) -> None:
 
 def clear_cache(key: str) -> bool:
     """Delete the cache file for *key*. Returns True if deleted, False if not found."""
+    logger = get_logger()
     path = get_cache_dir() / f"{key}.json"
     try:
         path.unlink()

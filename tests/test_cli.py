@@ -1,13 +1,15 @@
+import dataclasses
 import re
 
 import pytest
+import requests_mock as req_mock
 from click.testing import CliRunner
 from freezegun import freeze_time
 
 from fiveclis import cli as cli_mod
-from fiveclis import ui as ui_mod
 from fiveclis.cli import main
 from fiveclis.constants import DEFAULT_CACHE_TTL, NO_COLOUR_ENVVAR, ExitCode
+from fiveclis.context import override_app
 
 
 def _invoke(*args, **kwargs):
@@ -89,12 +91,11 @@ def test_shell_enum_members_are_their_lowercase_names():
 
 
 def test_config_init(tmp_path, monkeypatch):
-    from fiveclis import config as cfg_mod
-
-    monkeypatch.setattr(cfg_mod, "get_config_dir", lambda: tmp_path / "fiveclis")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     result = _invoke("config", "init")
     assert result.exit_code == ExitCode.OK
     assert "config.toml" in result.output
+    assert (tmp_path / "fiveclis" / "config.toml").exists()
 
 
 def test_config_show(monkeypatch):
@@ -172,22 +173,25 @@ def test_settings_resolution_config_beats_default(tmp_path, monkeypatch):
     assert result.exit_code == ExitCode.OK
 
 
-def test_config_update_no_config_exits_1(tmp_path, monkeypatch):
-    from fiveclis import config as cfg_mod
+@pytest.fixture
+def config_home(tmp_path, monkeypatch):
+    """Send every config search path into *tmp_path*; return the XDG file's folder."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.chdir(tmp_path)
+    return tmp_path / "xdg" / "fiveclis"
 
-    missing = tmp_path / "missing.toml"
-    monkeypatch.setattr(cfg_mod, "get_config_paths", lambda: [missing])
+
+def test_config_update_no_config_exits_1(config_home):
     result = _invoke("config", "update")
     assert result.exit_code == ExitCode.FAILURE
 
 
-def test_config_update_up_to_date_exits_0(tmp_path, monkeypatch):
-    from fiveclis import config as cfg_mod
+def test_config_update_up_to_date_exits_0(config_home):
     from fiveclis.config import _DEFAULT_CONFIG_CONTENT
 
-    cfg_file = tmp_path / "config.toml"
-    cfg_file.write_text(_DEFAULT_CONFIG_CONTENT)
-    monkeypatch.setattr(cfg_mod, "get_config_paths", lambda: [cfg_file])
+    config_home.mkdir(parents=True)
+    (config_home / "config.toml").write_text(_DEFAULT_CONFIG_CONTENT)
     result = _invoke("config", "update")
     assert result.exit_code == ExitCode.OK
 
@@ -200,6 +204,18 @@ def _stub_update(monkeypatch, status, current="1.0.0", detail="2.0.0"):
         cli_mod, "perform_update", lambda _path: (status, current, detail)
     )
     monkeypatch.setattr(cli_mod, "_current_executable_path", lambda: "/tmp/five-clis")
+
+
+def test_update_without_a_release_repository_says_so(app, monkeypatch):
+    # The real CLI always has a repository, so the only way to run it without
+    # one is to substitute the identity, which is what override_app is for.
+    with override_app(dataclasses.replace(app, update_repo=None)):
+        with req_mock.Mocker() as m:
+            result = _invoke("update")
+    assert result.exit_code != ExitCode.OK
+    assert "no release repository" in result.output
+    assert "Could not reach GitHub" not in result.output
+    assert not m.called
 
 
 def test_update_reports_success(monkeypatch):
@@ -369,8 +385,8 @@ def quiet_updates(monkeypatch):
 @pytest.fixture
 def gift_state(tmp_path, monkeypatch):
     """Point the once-a-year gift state at a temp dir."""
-    monkeypatch.setattr(ui_mod, "get_state_dir", lambda: tmp_path)
-    return tmp_path
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    return tmp_path / "fiveclis"
 
 
 def test_burger_flag_prints_a_recipe(quiet_updates):

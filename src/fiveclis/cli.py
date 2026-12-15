@@ -35,8 +35,11 @@ from .constants import (
     DEFAULT_CACHE_TTL,
     ENVVAR_PREFIX,
     NO_COLOUR_ENVVAR,
+    UPDATE_CHECK_REPO,
     ExitCode,
 )
+from .context import configure as configure_app
+from .context import current_app
 from .logger import configure as configure_logging
 from .settings import Settings
 from .ui import (
@@ -70,6 +73,15 @@ _COLOUR_META_KEY = "fiveclis.colour"
 
 # Subcommands that must run before, and independently of, config resolution.
 CONFIG_FREE_COMMANDS = frozenset({"completions", "update"})
+
+# Who this app is, said once, here, from constants.py. The library reads it
+# back through current_app(); nothing else in the package imports the constants.
+configure_app(
+    APP_NAME,
+    binary_name=BINARY_NAME,
+    envvar_prefix=ENVVAR_PREFIX,
+    update_repo=UPDATE_CHECK_REPO,
+)
 
 
 def env_flag_is_set(name: str) -> bool:
@@ -217,6 +229,7 @@ def main(
     """
     # Before anything else, so the elapsed row covers config resolution too.
     started_at = time.monotonic()
+    app = current_app()
     configure_logging()
 
     # Resolved by presence, not parsed: see env_flag_is_set. Composed with
@@ -225,12 +238,10 @@ def main(
     no_colour = (
         no_colour
         or env_flag_is_set(NO_COLOUR_ENVVAR)
-        or env_flag_is_set(f"{ENVVAR_PREFIX}_NO_COLOUR")
+        or env_flag_is_set(app.no_colour_envvar)
     )
     ctx.meta[_COLOUR_META_KEY] = not no_colour
-    no_update_check = no_update_check or env_flag_is_set(
-        f"{ENVVAR_PREFIX}_NO_UPDATE_CHECK"
-    )
+    no_update_check = no_update_check or env_flag_is_set(app.no_update_check_envvar)
 
     # completions and update must stay usable when the config file is broken.
     # The shell runs the completion script on every tab-press, so a config error
@@ -488,12 +499,14 @@ def completions(shell: str):
     """
     from click.shell_completion import get_completion_class
 
+    app = current_app()
+
     comp_cls = get_completion_class(Shell(shell))
     comp = comp_cls(
         cli=main,
         ctx_args={},
-        prog_name=BINARY_NAME,
-        complete_var=f"_{ENVVAR_PREFIX}_COMPLETE",
+        prog_name=app.binary_name,
+        complete_var=app.completion_var,
     )
     click.echo(comp.source(), nl=False)
 
@@ -502,7 +515,7 @@ def completions(shell: str):
 
 
 def _current_executable_path() -> str:
-    """Resolve the absolute path of the running five-clis executable.
+    """Resolve the absolute path of the running app executable.
 
     ``sys.argv[0]`` is what the user actually invoked, so prefer it whenever it
     names a real file: ``./five-clis update`` must update *that* copy, not a
@@ -516,16 +529,22 @@ def _current_executable_path() -> str:
     invoked = sys.argv[0]
     if os.sep in invoked and os.path.isfile(invoked):
         return os.path.abspath(invoked)
-    return os.path.abspath(shutil.which(BINARY_NAME) or invoked)
+    return os.path.abspath(shutil.which(current_app().binary_name) or invoked)
 
 
 @main.command()
 @click.pass_context
 def update(ctx: click.Context):
-    """Download and install the latest five-clis release over this executable."""
+    """Download and install the latest release over this executable."""
     # Settings does not exist here (config-free), so use the flag/env decision.
     # None keeps Click's usual tty detection; False strips the escapes.
     colour = None if ctx.meta.get(_COLOUR_META_KEY, True) else False
+    app = current_app()
+    if app.update_repo is None:
+        raise click.ClickException(
+            f"{app.binary_name} has no release repository, so self-update is "
+            "unavailable."
+        )
     click.echo(
         click.style("🔍 Checking for a newer release...", fg="cyan"),
         err=True,
@@ -546,7 +565,7 @@ def update(ctx: click.Context):
         return
 
     click.echo(
-        click.style(f"✅ five-clis has been updated to v{detail}.", fg="green"),
+        click.style(f"✅ {app.binary_name} has been updated to v{detail}.", fg="green"),
         err=True,
         color=colour,
     )

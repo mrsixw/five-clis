@@ -1,3 +1,4 @@
+import dataclasses
 import tomllib
 
 import pytest
@@ -14,6 +15,17 @@ from fiveclis.config import (
     update_config,
     write_default_config,
 )
+from fiveclis.context import override_app
+
+
+@pytest.fixture
+def config_dir(tmp_path, monkeypatch):
+    """Send every config search path into *tmp_path*, and return the XDG one."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.chdir(tmp_path)
+    return tmp_path / "xdg" / "fiveclis"
+
 
 TEMPLATE_DEFAULTS = {"cache": False, "seasonal-colours": True}
 OPTION_LINES = tuple(f"# {key} =" for key in TEMPLATE_DEFAULTS)
@@ -24,11 +36,14 @@ def test_load_config_missing_explicit_path_raises(tmp_path):
         load_config(str(tmp_path / "nonexistent.toml"))
 
 
-def test_load_config_no_search_path_hit_returns_empty(tmp_path, monkeypatch):
-    from fiveclis import config as cfg_mod
-
-    monkeypatch.setattr(cfg_mod, "get_config_paths", lambda: [tmp_path / "none.toml"])
+def test_load_config_no_search_path_hit_returns_empty(config_dir):
     assert load_config() == {}
+
+
+def test_load_config_finds_the_xdg_config_file(config_dir):
+    config_dir.mkdir(parents=True)
+    (config_dir / "config.toml").write_text('theme = "dark"\n')
+    assert load_config() == {"theme": "dark"}
 
 
 def test_load_config_reads_toml(tmp_path):
@@ -46,14 +61,9 @@ def test_load_config_invalid_toml_raises(tmp_path):
         load_config(str(cfg_file))
 
 
-def test_write_default_config_creates_file(tmp_path, monkeypatch):
-    from fiveclis import xdg
-
-    monkeypatch.setattr(xdg, "get_config_dir", lambda: tmp_path / "fiveclis")
-    from fiveclis import config as cfg_mod
-
-    monkeypatch.setattr(cfg_mod, "get_config_dir", lambda: tmp_path / "fiveclis")
+def test_write_default_config_creates_file(config_dir):
     path = write_default_config()
+    assert path == config_dir / "config.toml"
     assert path.exists()
     assert "theme" in path.read_text()
 
@@ -103,38 +113,43 @@ def test_key_present_in_file_absent():
     assert not _key_present_in_file("theme", "cache = true\n")
 
 
-def test_update_config_no_file(monkeypatch, tmp_path):
-    from fiveclis import config as cfg_mod
+def test_update_config_names_the_app_it_belongs_to(app, config_dir, capsys):
+    other = dataclasses.replace(app, binary_name="other-cli", version="7.8.9")
+    with override_app(other):
+        assert update_config() is False
+        assert "Run other-cli config init" in capsys.readouterr().err
 
-    missing = tmp_path / "missing.toml"
-    monkeypatch.setattr(cfg_mod, "get_config_paths", lambda: [missing])
+        config_dir.mkdir(parents=True)
+        cfg_file = config_dir / "config.toml"
+        cfg_file.write_text("# minimal config\n")
+        assert update_config() is True
+    assert "(other-cli v7.8.9)" in cfg_file.read_text()
+
+
+def test_update_config_no_file(config_dir):
     result = update_config()
     assert result is False
 
 
-def test_update_config_already_up_to_date(monkeypatch, tmp_path):
-    from fiveclis import config as cfg_mod
-
-    cfg_file = tmp_path / "config.toml"
+def test_update_config_already_up_to_date(config_dir):
+    config_dir.mkdir(parents=True)
+    cfg_file = config_dir / "config.toml"
     cfg_file.write_text(_DEFAULT_CONFIG_CONTENT)
-    monkeypatch.setattr(cfg_mod, "get_config_paths", lambda: [cfg_file])
     result = update_config()
     assert result is True
     # No backup should be written
-    assert not list(tmp_path.glob("*.bak.*"))
+    assert not list(config_dir.glob("*.bak.*"))
 
 
-def test_update_config_adds_missing_keys(monkeypatch, tmp_path):
-    from fiveclis import config as cfg_mod
-
-    cfg_file = tmp_path / "config.toml"
+def test_update_config_adds_missing_keys(config_dir):
+    config_dir.mkdir(parents=True)
+    cfg_file = config_dir / "config.toml"
     cfg_file.write_text("# minimal config\n# theme = default\n")
-    monkeypatch.setattr(cfg_mod, "get_config_paths", lambda: [cfg_file])
     result = update_config()
     assert result is True
     updated = cfg_file.read_text()
     # backup written
-    assert list(tmp_path.glob("config.toml.bak.*"))
+    assert list(config_dir.glob("config.toml.bak.*"))
     # missing keys appended
     assert "cache" in updated
     assert "seasonal-colours" in updated
@@ -143,16 +158,14 @@ def test_update_config_adds_missing_keys(monkeypatch, tmp_path):
     assert updated.count("# theme =") == 1
 
 
-def test_update_config_preserves_modes(monkeypatch, tmp_path):
-    from fiveclis import config as cfg_mod
-
-    cfg_file = tmp_path / "config.toml"
+def test_update_config_preserves_modes(config_dir):
+    config_dir.mkdir(parents=True)
+    cfg_file = config_dir / "config.toml"
     cfg_file.write_text("# minimal config\n")
     cfg_file.chmod(0o600)
-    monkeypatch.setattr(cfg_mod, "get_config_paths", lambda: [cfg_file])
     assert update_config() is True
     assert (cfg_file.stat().st_mode & 0o777) == 0o600
-    backup = next(tmp_path.glob("config.toml.bak.*"))
+    backup = next(config_dir.glob("config.toml.bak.*"))
     assert (backup.stat().st_mode & 0o777) == 0o600
 
 

@@ -9,13 +9,10 @@ def test_app_identity():
     assert constants.ENVVAR_PREFIX == "FIVE_CLIS"
     assert constants.NO_COLOUR_ENVVAR == "NO_COLOR"
     assert "NO_COLOUR_ENVVAR" in constants.__all__
-    assert constants.LOG_FILENAME == "fiveclis.log"
 
 
 def test_update_constants():
     assert constants.UPDATE_CHECK_REPO == "mrsixw/five-clis"
-    assert constants.RELEASE_ASSET_URL.startswith("https://github.com/")
-    assert constants.RELEASE_ASSET_URL.endswith(f"/download/{constants.BINARY_NAME}")
     assert constants.VERSION_CACHE_FILENAME == "latest_version.json"
     assert constants.VERSION_CACHE_TTL_SECONDS == 86400
 

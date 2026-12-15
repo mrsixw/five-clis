@@ -1,20 +1,22 @@
 import logging
 from pathlib import Path
 
-from .constants import APP_NAME, LOG_FILENAME
+from .context import current_app
 from .xdg import get_state_dir
 
 __all__ = [
     "configure",
-    "logger",
+    "get_logger",
 ]
 
 
+def get_logger() -> logging.Logger:
+    """Return the app's logger, named after the configured ``app_name``."""
+    return logging.getLogger(current_app().app_name)
+
+
 def _get_log_path() -> Path:
-    return get_state_dir() / LOG_FILENAME
-
-
-logger = logging.getLogger(APP_NAME)
+    return get_state_dir() / current_app().log_filename
 
 
 def configure() -> None:
@@ -24,6 +26,7 @@ def configure() -> None:
     Silently does nothing if the log file cannot be opened.
     Idempotent: repeated calls do not stack handlers or leak file descriptors.
     """
+    logger = get_logger()
     for existing in list(logger.handlers):
         existing.close()
         logger.removeHandler(existing)

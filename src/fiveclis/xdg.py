@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from .constants import APP_NAME
+from .context import current_app
 
 __all__ = [
     "get_cache_dir",
@@ -27,30 +27,30 @@ def get_cache_dir() -> Path:
     """XDG cache directory: $XDG_CACHE_HOME/<app> or ~/.cache/<app>."""
     override = _xdg_override("XDG_CACHE_HOME")
     if override is not None:
-        return override / APP_NAME
-    return Path.home() / ".cache" / APP_NAME
+        return override / current_app().app_name
+    return Path.home() / ".cache" / current_app().app_name
 
 
 def get_config_dir() -> Path:
     """XDG config directory: $XDG_CONFIG_HOME/<app> or ~/.config/<app>."""
     override = _xdg_override("XDG_CONFIG_HOME")
     if override is not None:
-        return override / APP_NAME
-    return Path.home() / ".config" / APP_NAME
+        return override / current_app().app_name
+    return Path.home() / ".config" / current_app().app_name
 
 
 def get_config_paths() -> list[Path]:
     """Return config file search paths in priority order (highest → lowest).
 
     Resolution order:
-      1. ./.fiveclis.toml               (current directory)
-      2. ~/.config/fiveclis/config.toml (XDG default)
-      3. ~/.fiveclis.toml               (legacy home directory)
+      1. ./.<app_name>.toml                (current directory)
+      2. ~/.config/<app_name>/config.toml  (XDG default)
+      3. ~/.<app_name>.toml                (legacy home directory)
     """
     return [
-        Path.cwd() / f".{APP_NAME}.toml",
+        Path.cwd() / f".{current_app().app_name}.toml",
         get_config_dir() / "config.toml",
-        Path.home() / f".{APP_NAME}.toml",
+        Path.home() / f".{current_app().app_name}.toml",
     ]
 
 
@@ -58,5 +58,5 @@ def get_state_dir() -> Path:
     """XDG state directory: $XDG_STATE_HOME/<app> or ~/.local/state/<app>."""
     override = _xdg_override("XDG_STATE_HOME")
     if override is not None:
-        return override / APP_NAME
-    return Path.home() / ".local" / "state" / APP_NAME
+        return override / current_app().app_name
+    return Path.home() / ".local" / "state" / current_app().app_name
