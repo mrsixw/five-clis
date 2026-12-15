@@ -1059,9 +1059,12 @@ def new(
 
 
 def _config_group(root: App) -> click.Group:
-    @click.group(CONFIG_GROUP_NAME)
+    @click.group(
+        CONFIG_GROUP_NAME,
+        help=f"Manage the {root.context.binary_name} configuration file.",
+    )
     def config_group():
-        """Manage the configuration file."""
+        pass
 
     @config_group.command("show")
     @click.pass_obj
