@@ -47,6 +47,83 @@ None
 
 In the template app, `src/fiveclis/cli.py` makes the same call once at import time, from `constants.py`, and nothing else in the package names the app.
 
+## A whole Click app
+
+fiveclis extends Click rather than replacing it, so a real CLI is an ordinary Click app with `configure` at the top. This one has a global `--config` option and two commands, one taking an argument and two options:
+
+```python
+import click
+
+from fiveclis.cache import clear_cache, parse_ttl, read_cache, write_cache
+from fiveclis.config import load_config
+from fiveclis.context import configure
+from fiveclis.logger import configure as start_logging
+from fiveclis.logger import get_logger
+
+configure("myapp")  # before any command runs
+
+DEFAULT_TTL = "1h"
+
+
+@click.group()
+@click.option("--config", "config_path", metavar="PATH", help="A TOML config file.")
+@click.pass_context
+def main(ctx, config_path):
+    """Look words up, remembering the answers."""
+    start_logging()
+    ctx.obj = load_config(config_path)  # {} when there is no config file
+
+
+@main.command()
+@click.argument("word")
+@click.option("--ttl", default=None, help="How long an answer is kept, such as 5m.")
+@click.option("--shout", is_flag=True, help="Print the answer in capitals.")
+@click.pass_obj
+def lookup(cfg, word, ttl, shout):
+    """Look WORD up, from the cache if it is fresh."""
+    try:
+        seconds = parse_ttl(ttl or cfg.get("ttl", DEFAULT_TTL))
+    except ValueError as err:
+        raise click.BadParameter(str(err), param_hint="--ttl") from err
+
+    entry = read_cache(f"word-{word}", ttl=seconds)
+    if entry is None:
+        get_logger().info("looking up %s", word)
+        entry = {"word": word, "letters": len(word)}
+        write_cache(f"word-{word}", entry)
+        click.echo("(fetched)", err=True)
+
+    text = f"{entry['word']} has {entry['letters']} letters"
+    click.echo(text.upper() if shout else text)
+
+
+@main.command()
+@click.argument("word")
+def forget(word):
+    """Drop WORD from the cache."""
+    click.echo("forgotten" if clear_cache(f"word-{word}") else "not cached")
+
+
+if __name__ == "__main__":
+    main()
+```
+
+```text
+$ myapp lookup chips
+(fetched)
+chips has 5 letters
+$ myapp lookup chips --shout
+CHIPS HAS 5 LETTERS
+$ myapp lookup chips --ttl 0
+Error: Invalid value for --ttl: TTL must be positive, got '0'
+$ myapp forget chips
+forgotten
+```
+
+`(fetched)` goes to stderr and the answer to stdout. A `ttl = "5m"` line in the config file sets the default, and `--ttl` beats it.
+
+Today you wire the global options yourself, as above. The flags and commands five-clis' own `cli.py` adds, such as `--theme`, `--no-colour`, `completions`, `update` and `config`, are not yet reusable. [Issue 110](https://github.com/mrsixw/five-clis/issues/110) makes them a Click group you build your app on, so your commands are all you write.
+
 ## The contract
 
 ### `configure`
