@@ -1,13 +1,15 @@
 """Resolved runtime settings shared across commands.
 
 The CLI group callback builds one :class:`Settings` from flags + config file
-and stores it on ``ctx.obj``; subcommands receive it via ``@click.pass_obj``.
+and stores it on ``ctx.obj``; commands made with ``app.command()`` receive it
+as their first argument, and plain Click commands via ``@click.pass_obj``.
 Business modules can accept a ``Settings`` instead of a pile of loose
 parameters.
 """
 
 import time
 from dataclasses import dataclass, field
+from typing import Any
 
 from .constants import DEFAULT_CACHE_TTL
 from .ui import Theme, apply_seasonal_colour
@@ -32,9 +34,18 @@ class Settings:
     cache_ttl: int = DEFAULT_CACHE_TTL
     update_check: bool = True
     update_summary: bool = False
+    #: Whether the app opted into whimsy: gates the easter eggs and gifts.
+    whimsy: bool = False
     burger: bool = False
     cake: bool = False
     debug_summary: bool = False
+    #: How much work the command did, for the debug summary's "Items processed".
+    items_processed: int = 0
+    #: Extra labelled rows for the debug summary, such as request counts.
+    summary_rows: dict[str, str] = field(default_factory=dict)
+    #: The app's own global options, by Click parameter name, resolved flag,
+    #: then config file, then default. See ``App.global_option``.
+    options: dict[str, Any] = field(default_factory=dict)
     #: When this invocation started, for the debug summary's elapsed row.
     #: monotonic, so a clock adjustment mid-run cannot produce a negative time.
     started_at: float = field(default_factory=time.monotonic)
