@@ -19,12 +19,18 @@ Do not use it for something that is not a command-line app. The standalone parts
 A small app with two commands, an argument, options and a global flag of its own:
 
 ```python
+import json
+
 from fiveclis import app
 
 cli = app.new("fries", help="Burger places near you.")
 cli.global_flag("--json", help="Print results as JSON.")
 
-PLACES = {"leeds": ["Burger Shack", "Patty Palace"], "york": ["Fry Lab"]}
+# name: open now?
+PLACES = {
+    "leeds": {"Burger Shack": True, "Patty Palace": False},
+    "york": {"Fry Lab": True},
+}
 
 
 @cli.command()
@@ -38,9 +44,14 @@ def near(settings, place, radius, limit, open_now):
     if found is None:
         app.fail(f"no places known near {place!r}")
     app.info(f"Looking within {radius}...")
-    for name in found[:limit]:
-        app.echo(name)
-    settings.items_processed = len(found[:limit])
+    names = [name for name, is_open in found.items() if is_open or not open_now]
+    names = names[:limit]
+    if settings.options["json"]:
+        app.echo(json.dumps(names))
+    else:
+        for name in names:
+            app.echo(name)
+    settings.items_processed = len(names)
 
 
 @cli.command()
@@ -64,6 +75,12 @@ Patty Palace
 $ fries near Leeds --radius 5km --limit 1
 Looking within 5km...
 Burger Shack
+$ fries near Leeds --open-now
+Looking within 1km...
+Burger Shack
+$ fries --json near Leeds
+Looking within 1km...
+["Burger Shack", "Patty Palace"]
 $ fries near Hull
 Error: no places known near 'Hull'
 $ fries keep --ttl 0
@@ -92,7 +109,7 @@ Options:
   -h, --help       Show this message and exit.
 ```
 
-`Looking within...` went to stderr and the places to stdout. `near Hull` exited 1 and `keep --ttl 0` exited 2.
+`Looking within...` went to stderr and the places to stdout. `near Hull` exited 1 and `keep --ttl 0` exited 2. With `json = true` in `~/.config/fries/config.toml`, `fries near York` prints `["Fry Lab"]` without the flag: a global option falls back to the config file.
 
 ## The contract
 

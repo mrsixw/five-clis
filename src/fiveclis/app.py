@@ -112,6 +112,9 @@ CONFIG_GROUP_NAME = "config"
 #: How the progress line, update notice and debug summary headline are styled.
 NOTICE_COLOUR = "cyan"
 
+#: How a successful update is styled.
+SUCCESS_COLOUR = "green"
+
 #: How the debug summary prints elapsed seconds.
 ELAPSED_FORMAT = ".2f"
 
@@ -122,6 +125,15 @@ EXPLICIT_SOURCES = frozenset({ParameterSource.COMMANDLINE, ParameterSource.ENVIR
 LONG_OPTION_PREFIX = "--"
 #: Separator of an on/off pair such as ``--cache/--no-cache``.
 SECONDARY_SEPARATOR = "/"
+
+#: A path that must exist and must not be a directory. Gives a ``str``.
+ExistingFile = click.Path(exists=True, dir_okay=False)
+
+#: A path that must exist and must be a directory. Gives a ``str``.
+ExistingDir = click.Path(exists=True, file_okay=False)
+
+#: Any path, which need not exist. Gives a ``pathlib.Path``.
+Path = click.Path(path_type=pathlib.Path)
 
 
 class Feature(StrEnum):
@@ -331,15 +343,6 @@ class _TTLType(click.ParamType):
 #: A cache TTL, parsed with :func:`fiveclis.cache.parse_ttl`. Gives an ``int``
 #: of seconds. A bad value is a usage error naming the option.
 TTL = _TTLType()
-
-#: A path that must exist and must not be a directory. Gives a ``str``.
-ExistingFile = click.Path(exists=True, dir_okay=False)
-
-#: A path that must exist and must be a directory. Gives a ``str``.
-ExistingDir = click.Path(exists=True, file_okay=False)
-
-#: Any path, which need not exist. Gives a ``pathlib.Path``.
-Path = click.Path(path_type=pathlib.Path)
 
 
 class Choice(click.Choice):
@@ -1057,7 +1060,7 @@ def _update_command() -> click.Command:
                 "self-update is unavailable."
             )
         click.echo(
-            click.style("🔍 Checking for a newer release...", fg="cyan"),
+            click.style("🔍 Checking for a newer release...", fg=NOTICE_COLOUR),
             err=True,
             color=colour,
         )
@@ -1071,7 +1074,7 @@ def _update_command() -> click.Command:
             raise click.ClickException(f"Update failed: {detail}")
         if status is UpdateStatus.UP_TO_DATE:
             click.echo(
-                click.style(f"✅ Already up to date, v{current}.", fg="green"),
+                click.style(f"✅ Already up to date, v{current}.", fg=SUCCESS_COLOUR),
                 err=True,
                 color=colour,
             )
@@ -1080,7 +1083,7 @@ def _update_command() -> click.Command:
         click.echo(
             click.style(
                 f"✅ {identity.binary_name} has been updated to v{detail}.",
-                fg="green",
+                fg=SUCCESS_COLOUR,
             ),
             err=True,
             color=colour,
@@ -1092,7 +1095,7 @@ def _update_command() -> click.Command:
         click.echo(
             click.style(
                 "   Re-run install.sh if you also want a refreshed man page.",
-                fg="cyan",
+                fg=NOTICE_COLOUR,
             ),
             err=True,
             color=colour,
