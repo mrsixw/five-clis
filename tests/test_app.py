@@ -1191,3 +1191,225 @@ def test_choice_takes_a_str_enum_class_but_not_a_plain_enum():
     assert list(app.Choice(Size).choices) == ["small", "large"]
     with pytest.raises(TypeError):
         app.Choice(Plain)
+
+
+# ── Config values read as if typed on the command line ─────────────────────
+
+SHAPES = {
+    "text": 'v = "hello"',
+    "int": "v = 3",
+    "float": "v = 3.9",
+    "bool": "v = true",
+    "list": 'v = ["a", "b"]',
+    "table": "[v]\nx = 1",
+    "date": "v = 2026-12-15",
+    "time": "v = 07:30:00",
+}
+
+
+def _typed_app(tmp_path, **attrs):
+    cli = _demo(update_repo=None)
+    cli.global_option("--v", **attrs)
+    seen = _probe(cli)
+    (tmp_path / "in.txt").write_text("x")
+    return cli, seen
+
+
+def _with_config(cli, tmp_path, line):
+    return _run(cli, "--config", _config(tmp_path, line + "\n"), "probe")
+
+
+@pytest.mark.parametrize(
+    ("shape", "expected"),
+    [("text", "hello"), ("int", "3"), ("float", "3.9")],
+)
+def test_a_str_option_takes_scalars_as_text(tmp_path, shape, expected):
+    cli, seen = _typed_app(tmp_path, default="d")
+    assert _with_config(cli, tmp_path, SHAPES[shape]).exit_code == ExitCode.OK
+    assert seen["settings"].options["v"] == expected
+
+
+@pytest.mark.parametrize("shape", ["bool", "list", "table", "date", "time"])
+@pytest.mark.parametrize(
+    "attrs",
+    [
+        {"default": "d"},
+        {"type": int, "default": 1},
+        {"type": app.Choice(["hello", "3", "3.9"]), "default": "hello"},
+        {"type": app.Path, "default": None},
+        {"type": app.ExistingFile, "default": None},
+        {"type": app.TTL, "default": "1h"},
+    ],
+    ids=["str", "int", "choice", "path", "existing-file", "ttl"],
+)
+def test_other_shapes_are_clean_errors_for_every_option_type(tmp_path, shape, attrs):
+    cli, seen = _typed_app(tmp_path, **attrs)
+
+    result = _with_config(cli, tmp_path, SHAPES[shape])
+
+    assert result.exit_code == ExitCode.FAILURE, result.output
+    assert "v in the config file" in result.stderr
+    assert not isinstance(result.exception, Exception) or isinstance(
+        result.exception, SystemExit
+    ), "no traceback"
+    assert "settings" not in seen
+
+
+@pytest.mark.parametrize(
+    ("attrs", "line", "expected"),
+    [
+        ({"type": int, "default": 1}, "v = 3", 3),
+        ({"type": int, "default": 1}, 'v = "3"', 3),
+        ({"type": float, "default": 1.0}, "v = 3.9", 3.9),
+        ({"type": app.TTL, "default": "1h"}, "v = 90", 90),
+        ({"type": app.TTL, "default": "1h"}, 'v = "2m"', 120),
+        ({"type": app.Choice(["a", "b"]), "default": "a"}, 'v = "B"', "b"),
+    ],
+)
+def test_scalars_go_through_the_options_type(tmp_path, attrs, line, expected):
+    cli, seen = _typed_app(tmp_path, **attrs)
+    assert _with_config(cli, tmp_path, line).exit_code == ExitCode.OK
+    assert seen["settings"].options["v"] == expected
+
+
+def test_a_float_for_an_int_option_fails_as_the_command_line_would(tmp_path):
+    cli, _ = _typed_app(tmp_path, type=int, default=1)
+    assert _run(cli, "--v", "3.9", "probe").exit_code == USAGE_ERROR
+    result = _with_config(cli, tmp_path, "v = 3.9")
+    assert result.exit_code == ExitCode.FAILURE
+    assert "v in the config file" in result.stderr
+
+
+def test_a_path_and_an_existing_file_from_config(tmp_path):
+    cli, seen = _typed_app(tmp_path, type=app.ExistingFile, default=None)
+    good = str(tmp_path / "in.txt")
+    assert _with_config(cli, tmp_path, f"v = '{good}'").exit_code == ExitCode.OK
+    assert seen["settings"].options["v"] == good
+    missing = _with_config(cli, tmp_path, "v = '/nowhere/at/all'")
+    assert missing.exit_code == ExitCode.FAILURE
+    assert "v in the config file" in missing.stderr
+
+
+def test_a_list_is_accepted_only_for_an_option_that_takes_several(tmp_path):
+    cli, seen = _typed_app(tmp_path, multiple=True, type=int)
+    assert _with_config(cli, tmp_path, "v = [1, 2]").exit_code == ExitCode.OK
+    assert seen["settings"].options["v"] == (1, 2)
+    bad = _with_config(cli, tmp_path, 'v = [1, "x"]')
+    assert bad.exit_code == ExitCode.FAILURE
+    assert "v in the config file" in bad.stderr
+    nested = _with_config(cli, tmp_path, "v = [true]")
+    assert nested.exit_code == ExitCode.FAILURE
+
+
+def test_the_options_callback_runs_on_a_config_value(tmp_path):
+    cli, seen = _typed_app(
+        tmp_path, default="d", callback=lambda ctx, param, value: value.upper()
+    )
+    _with_config(cli, tmp_path, 'v = "quiet"')
+    assert seen["settings"].options["v"] == "QUIET"
+
+
+def test_the_config_template_always_ends_with_one_newline(tmp_path):
+    cli = app.new(
+        "demo",
+        version=VERSION,
+        features=app.DEFAULT_FEATURES - {app.Feature.DEBUG_SUMMARY},
+    )
+    text = _init_config(cli, tmp_path)
+    assert text.endswith("\n")
+    assert not text.endswith("\n\n")
+    assert "debug-summary" not in text
+
+
+def test_a_template_with_every_feature_names_no_other_app(tmp_path):
+    cli = app.new("demo", version=VERSION, update_repo=REPO, features=list(app.Feature))
+    text = _init_config(cli, tmp_path)
+    assert "five-clis" not in text
+    assert "FIVE_CLIS" not in text
+    assert "demo config init" in text
+
+
+# ── global_option guards ───────────────────────────────────────────────────
+
+
+def test_a_global_option_cannot_be_required_or_unexposed():
+    cli = _demo()
+    with pytest.raises(ValueError, match="required"):
+        cli.global_option("--must", required=True)
+    with pytest.raises(ValueError, match="required"):
+        cli.global_option("--hidden-value", expose_value=False)
+
+
+def test_a_global_option_cannot_collide_with_a_built_in_or_another():
+    cli = _demo()
+    with pytest.raises(ValueError, match="already in use"):
+        cli.global_option("--theme")
+    with pytest.raises(ValueError, match="already in use"):
+        cli.global_option("--other", config_key="cache-ttl")
+    cli.global_option("--region", default="eu")
+    with pytest.raises(ValueError, match="already in use"):
+        cli.global_option("--region")
+
+
+def test_a_global_option_may_use_a_name_a_disabled_feature_would_have():
+    cli = _demo(features=app.DEFAULT_FEATURES - {app.Feature.THEMES})
+    cli.global_option("--theme", default="x")
+    seen = _probe(cli)
+    _run(cli, "--theme", "mine", "probe")
+    assert seen["settings"].options["theme"] == "mine"
+
+
+def test_a_global_option_takes_a_custom_option_class():
+    class Loud(click.Option):
+        pass
+
+    cli = _demo()
+    assert isinstance(cli.global_option("--shout", cls=Loud, is_flag=True), Loud)
+
+
+# ── Plain Click commands and built-in names ────────────────────────────────
+
+
+def test_add_command_cannot_take_an_active_built_ins_name():
+    cli = _demo()
+
+    @click.command("update")
+    def plain():
+        """Mine."""
+
+    with pytest.raises(ValueError, match="UPDATES"):
+        cli.add_command(plain)
+    with pytest.raises(ValueError, match="COMPLETIONS"):
+        cli.add_command(plain, "completions")
+    cli.add_command(plain, "refresh")
+    assert "refresh" in cli.commands
+
+
+def test_add_command_may_take_a_built_in_name_when_it_is_off():
+    cli = _demo(features=app.DEFAULT_FEATURES - {app.Feature.CONFIG})
+
+    @click.command("config")
+    def plain():
+        """Mine."""
+        click.echo("mine")
+
+    cli.add_command(plain)
+    assert _run(cli, "config").stdout.startswith("mine")
+
+
+# ── Colour inside a plain Click context ────────────────────────────────────
+
+
+def test_a_plain_click_command_without_the_decision_falls_back_to_the_environment(
+    monkeypatch,
+):
+    @click.command()
+    def plain():
+        """No app, so no colour decision in the context."""
+        app.info("progress")
+
+    monkeypatch.setenv(NO_COLOUR_ENVVAR, "1")
+    plain_result = CliRunner().invoke(plain, [], color=True)
+    assert not ANSI.search(plain_result.stderr)
+    monkeypatch.delenv(NO_COLOUR_ENVVAR)
+    assert ANSI.search(CliRunner().invoke(plain, [], color=True).stderr)
