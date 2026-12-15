@@ -920,3 +920,274 @@ def test_a_value_error_from_a_command_is_not_swallowed_either():
         raise ValueError("not for the wrapper to hide")
 
     assert isinstance(_run(cli, "job").exception, ValueError)
+
+
+# ── Global options from the config file ────────────────────────────────────
+
+
+def _global_app(**options):
+    cli = _demo(update_repo=None)
+    for name, attrs in options.items():
+        cli.global_option(f"--{name}", **attrs)
+    return cli
+
+
+def test_a_global_ttl_from_the_config_file_is_converted(tmp_path):
+    cli = _global_app(keep={"type": app.TTL, "default": "1h"})
+    seen = _probe(cli)
+
+    _run(cli, "--config", _config(tmp_path, 'keep = "5m"\n'), "probe")
+    assert seen["settings"].options["keep"] == FIVE_MINUTES
+
+    result = _run(cli, "--config", _config(tmp_path, 'keep = "0"\n'), "probe")
+    assert result.exit_code == ExitCode.FAILURE
+    assert "keep in the config file: TTL must be positive" in result.stderr
+
+
+def test_a_global_choice_from_the_config_file_is_validated(tmp_path):
+    cli = _global_app(size={"type": app.Choice(Size), "default": "small"})
+    seen = _probe(cli)
+
+    _run(cli, "--config", _config(tmp_path, 'size = "LARGE"\n'), "probe")
+    assert seen["settings"].options["size"] == "large"
+
+    result = _run(cli, "--config", _config(tmp_path, 'size = "huge"\n'), "probe")
+    assert result.exit_code == ExitCode.FAILURE
+    assert "size in the config file" in result.stderr
+
+
+def test_a_global_path_from_the_config_file_is_a_pathlib_path(tmp_path):
+    cli = _global_app(into={"type": app.Path, "default": None})
+    seen = _probe(cli)
+    _run(cli, "--config", _config(tmp_path, 'into = "out/here"\n'), "probe")
+    assert seen["settings"].options["into"] == pathlib.Path("out/here")
+
+
+@pytest.mark.parametrize("text", ['"false"', '"yes"', "1"])
+def test_a_global_flag_in_the_config_file_must_be_a_real_boolean(tmp_path, text):
+    cli = _demo(update_repo=None)
+    cli.global_flag("--json", help="JSON.")
+    seen = _probe(cli)
+
+    result = _run(cli, "--config", _config(tmp_path, f"json = {text}\n"), "probe")
+
+    assert result.exit_code == ExitCode.FAILURE
+    assert "json in the config file" in result.stderr
+    assert "settings" not in seen
+
+    _run(cli, "--config", _config(tmp_path, "json = true\n"), "probe")
+    assert seen["settings"].options["json"] is True
+
+
+# ── The config template, per app and per feature ───────────────────────────
+
+
+def _init_config(cli, tmp_path):
+    result = _run(cli, "config", "init")
+    assert result.exit_code == ExitCode.OK, result.output
+    return (tmp_path / "config" / cli.context.app_name / "config.toml").read_text()
+
+
+def test_config_init_names_the_app_and_leaves_out_disabled_features(tmp_path):
+    cli = app.new("demo", version=VERSION)
+
+    text = _init_config(cli, tmp_path)
+
+    assert "demo config init" in text
+    assert "DEMO_NO_COLOUR" in text
+    for absent in ("five-clis", "FIVE_CLIS", "seasonal", "update", "NO_UPDATE"):
+        assert absent not in text, absent
+    for present in ("theme", "no-colour", "cache-ttl", "debug-summary"):
+        assert f"# {present} =" in text
+    assert "Seasonal colours" not in text, "an empty section heading is dropped"
+    assert "Updates" not in text
+
+
+def test_config_init_with_every_feature_matches_the_full_template(tmp_path):
+    from fiveclis.config import _default_config_content
+
+    cli = app.new("demo", version=VERSION, update_repo=REPO, features=list(app.Feature))
+    text = _init_config(cli, tmp_path)
+    with override_app(cli.context):
+        assert text == _default_config_content()
+
+
+def test_config_init_leaves_out_the_apps_global_options(tmp_path):
+    cli = _demo()
+    cli.global_flag("--json", help="JSON.")
+    assert "json" not in _init_config(cli, tmp_path)
+
+
+def test_config_update_only_adds_enabled_features_options(tmp_path):
+    cli = app.new("demo", version=VERSION)
+    path = _config(tmp_path, '# nothing here\ntheme = "dark"\n')
+
+    result = _run(cli, "--config", path, "config", "update")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    text = pathlib.Path(path).read_text()
+    assert "# cache-ttl =" in text
+    assert "seasonal" not in text
+    assert "no-update-check" not in text
+
+
+def test_a_disabled_features_key_in_a_table_is_not_warned_about(tmp_path):
+    cli = app.new("demo", version=VERSION)
+    _probe(cli)
+    path = _config(tmp_path, "[server]\nseasonal-colours = true\ncache = true\n")
+
+    result = _run(cli, "--config", path, "probe")
+
+    assert "'cache' is inside [server]" in result.stderr
+    assert "seasonal-colours" not in result.stderr
+
+
+def test_a_global_option_key_in_a_table_is_warned_about(tmp_path):
+    cli = _demo(update_repo=None)
+    cli.global_flag("--json", help="JSON.")
+    _probe(cli)
+    path = _config(tmp_path, "[server]\njson = true\n")
+
+    result = _run(cli, "--config", path, "probe")
+
+    assert "'json' is inside [server]" in result.stderr
+
+
+# ── Click internals, names and decorators ──────────────────────────────────
+
+
+def test_option_works_above_or_below_the_command_decorator():
+    cli = _demo(update_repo=None)
+
+    @app.option("--above", default="a", help="Above.")
+    @cli.command()
+    @app.option("--below", default="b", help="Below.")
+    def job(settings, above, below):
+        """Work."""
+        app.echo(f"{above}{below}")
+
+    out = _run(cli, "job", "--help").output
+    assert "[default: a]" in out
+    assert "[default: b]" in out
+    assert _run(cli, "job", "--above", "x").stdout.startswith("xb")
+
+
+def test_a_required_option_stacked_above_a_default_command_fails_when_run():
+    cli = _demo(update_repo=None)
+
+    @app.option("--who", required=True)
+    @cli.command(default=True)
+    def hello(settings, who):
+        """Greet."""
+
+    result = _run(cli)
+
+    assert isinstance(result.exception, ValueError)
+    assert "'who' is required" in str(result.exception)
+
+
+@pytest.mark.parametrize(
+    ("name", "feature"),
+    [("config", "CONFIG"), ("completions", "COMPLETIONS"), ("update", "UPDATES")],
+)
+def test_a_command_may_not_shadow_an_active_built_in(name, feature):
+    cli = _demo()
+
+    with pytest.raises(ValueError, match=feature):
+
+        @cli.command(name)
+        def clash(settings):
+            """Clash."""
+
+    with pytest.raises(ValueError, match=feature):
+
+        @cli.group(name)
+        def clash_group():
+            """Clash."""
+
+
+def test_a_command_may_take_a_built_in_name_when_that_feature_is_off():
+    cli = _demo(features=app.DEFAULT_FEATURES - {app.Feature.COMPLETIONS})
+
+    @cli.command("completions")
+    def mine(settings):
+        """Mine."""
+        app.echo("mine")
+
+    assert _run(cli, "completions").stdout.startswith("mine")
+
+
+def test_a_sub_group_cannot_be_a_default():
+    cli = _demo()
+
+    with pytest.raises(TypeError):
+
+        @cli.group(default=True)
+        def places():
+            """Places."""
+
+
+def test_chores_run_for_the_next_invocation_after_a_failure():
+    cli = _demo(update_repo=None)
+    calls = []
+
+    @cli.command()
+    def job(settings):
+        """Work."""
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("first run fails")
+
+    first = _run(cli, "--debug-summary", "job")
+    second = _run(cli, "--debug-summary", "job")
+
+    assert isinstance(first.exception, RuntimeError)
+    assert "Debug summary" not in first.output
+    assert "Debug summary" in second.stderr
+
+
+def test_the_running_flag_is_cleared_when_the_command_ends():
+    cli = _demo(update_repo=None)
+    seen = {}
+
+    @cli.command()
+    def job(settings):
+        """Work."""
+        seen["ctx"] = click.get_current_context()
+
+    _run(cli, "job")
+    assert "fiveclis.running" not in seen["ctx"].meta
+
+
+def test_outside_a_command_no_colour_in_the_environment_strips_escapes(
+    capsys, monkeypatch
+):
+    monkeypatch.setenv(NO_COLOUR_ENVVAR, "1")
+    app.info("progress")
+    assert not ANSI.search(capsys.readouterr().err)
+
+
+def test_outside_a_command_the_apps_own_switch_is_honoured(capsys, monkeypatch):
+    _demo()
+    monkeypatch.setenv("DEMO_NO_COLOUR", "0")
+    app.info("progress")
+    app.echo(click.style("data", fg="red"))
+    captured = capsys.readouterr()
+    assert not ANSI.search(captured.err + captured.out)
+
+
+def test_outside_a_command_and_unconfigured_it_still_works(capsys):
+    with override_app(None):
+        app.warn("careful")
+    assert "careful" in capsys.readouterr().err
+
+
+def test_choice_takes_a_str_enum_class_but_not_a_plain_enum():
+    from enum import Enum
+
+    class Plain(Enum):
+        A = "a"
+
+    assert list(app.Choice(Size).choices) == ["small", "large"]
+    with pytest.raises(TypeError):
+        app.Choice(Plain)
