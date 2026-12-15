@@ -1117,7 +1117,7 @@ def _config_group(root: App) -> click.Group:
     @config_group.command("update")
     @click.pass_obj
     def config_update(settings: Settings):
-        """Merge missing keys from the template into your config file."""
+        """Merge missing keys from the template into your config file (with backup)."""
         if not update_config(settings.config_path, root.config_keys()):
             raise SystemExit(ExitCode.FAILURE)
 
