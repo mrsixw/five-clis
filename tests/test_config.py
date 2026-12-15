@@ -4,8 +4,8 @@ import tomllib
 import pytest
 
 from fiveclis.config import (
-    _DEFAULT_CONFIG_CONTENT,
     _ConfigUpdateError,
+    _default_config_content,
     _extract_option_blocks,
     _key_present_in_file,
     _place_options,
@@ -69,10 +69,10 @@ def test_write_default_config_creates_file(config_dir):
 
 
 def test_default_config_content_has_all_keys():
-    assert "theme" in _DEFAULT_CONFIG_CONTENT
-    assert "cache" in _DEFAULT_CONFIG_CONTENT
-    assert "seasonal-colours" in _DEFAULT_CONFIG_CONTENT
-    assert "no-update-check" in _DEFAULT_CONFIG_CONTENT
+    assert "theme" in _default_config_content()
+    assert "cache" in _default_config_content()
+    assert "seasonal-colours" in _default_config_content()
+    assert "no-update-check" in _default_config_content()
 
 
 def test_show_config_empty():
@@ -87,7 +87,7 @@ def test_show_config_with_values():
 
 
 def test_extract_option_blocks_returns_all_keys():
-    blocks = _extract_option_blocks(_DEFAULT_CONFIG_CONTENT)
+    blocks = _extract_option_blocks(_default_config_content())
     keys = [k for k, _ in blocks]
     assert "theme" in keys
     assert "cache" in keys
@@ -96,7 +96,7 @@ def test_extract_option_blocks_returns_all_keys():
 
 
 def test_extract_option_blocks_block_includes_comment():
-    blocks = dict(_extract_option_blocks(_DEFAULT_CONFIG_CONTENT))
+    blocks = dict(_extract_option_blocks(_default_config_content()))
     assert "# theme =" in blocks["theme"]
     assert "Equivalent to:" in blocks["theme"]
 
@@ -134,7 +134,7 @@ def test_update_config_no_file(config_dir):
 def test_update_config_already_up_to_date(config_dir):
     config_dir.mkdir(parents=True)
     cfg_file = config_dir / "config.toml"
-    cfg_file.write_text(_DEFAULT_CONFIG_CONTENT)
+    cfg_file.write_text(_default_config_content())
     result = update_config()
     assert result is True
     # No backup should be written
@@ -418,7 +418,7 @@ def test_nan_values_do_not_defeat_the_check(tmp_path):
 
 def test_a_broken_file_is_never_reported_up_to_date(tmp_path, capsys):
     cfg = tmp_path / "config.toml"
-    cfg.write_text(_DEFAULT_CONFIG_CONTENT + "\nbroken = [\n")
+    cfg.write_text(_default_config_content() + "\nbroken = [\n")
     assert update_config(str(cfg)) is False
     assert "up to date" not in capsys.readouterr().err
 
@@ -438,5 +438,5 @@ def test_misplaced_settings_names_an_array_entry_once():
 def test_config_template_states_the_default_cache_ttl_from_the_constant():
     from fiveclis.constants import DEFAULT_CACHE_TTL
 
-    assert f"seconds ({DEFAULT_CACHE_TTL})" in _DEFAULT_CONFIG_CONTENT
-    assert f'# cache-ttl = "{DEFAULT_CACHE_TTL}"' in _DEFAULT_CONFIG_CONTENT
+    assert f"seconds ({DEFAULT_CACHE_TTL})" in _default_config_content()
+    assert f'# cache-ttl = "{DEFAULT_CACHE_TTL}"' in _default_config_content()
