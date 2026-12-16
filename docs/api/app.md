@@ -187,7 +187,7 @@ $ fries near Hull
 Error: no places known near 'Hull'
 ```
 
-The command modules import `fiveclis` and nothing of yours, so imports point one way: `main.py` imports the commands, and they never import it back. Registration is explicit, in one place, instead of a side effect of importing a module. A command is not tied to an app until it is added, so the same one can be added to two apps and each runs it with its own features and identity.
+The command modules import `fiveclis` and nothing of yours, so imports point one way: `main.py` imports the commands, and they never import it back. Registration is explicit, in one place, instead of a side effect of importing a module. A command is never tied to one app, even after it is added: the app is found when the command runs, so the same one can be added to two apps and each runs it with its own features and identity.
 
 ## The contract
 
@@ -234,7 +234,7 @@ def near(settings, place): ...
 
 `app.command()` makes a command, free of any app, and `App.command()` does the same and adds it to that app. Either way the function is handed the resolved `Settings` as its first argument. It works with or without brackets, and takes Click's own keywords such as a name.
 
-- **`cli.add_command(cmd, name=None, *, default=False)`** adds a command made with `app.command()` or `app.group()`, and takes `default` like `@cli.command(default=True)` does. Settings and the chores come from the app the command is running under, found when it runs. A fiveclis command run under a plain `click.Group` raises `RuntimeError`, naming `app.new()`.
+- **`cli.add_command(cmd, name=None, *, default=False)`** adds a command made with `app.command()` or `app.group()`, and takes `default` like `@cli.command(default=True)` does. Settings and the chores come from the app the command is running under, found when it runs. A fiveclis command run under a plain `click.Group` raises `RuntimeError`, naming `app.new()`. The free decorators take no `default=`, because a default belongs to the group a command is added to: `@app.command(default=True)` raises a `TypeError` that points to `cli.add_command(cmd, default=True)` and `@cli.command(default=True)`. A default is remembered by the name it was added under, so adding another command under that name replaces it as the default.
 - **`default=True`** runs that command when the app is invoked with no subcommand. At most one command is the default, and a second raises `ValueError` when it is defined. A default command that has a required argument or option with no default also raises `ValueError`, because it could never run bare. The check runs again before the default runs, in case a decorator stacked above `@cli.command()` added a parameter.
 - **Names.** A command or group named `config`, `completions` or `update` raises `ValueError` when it is defined, while that built-in's feature is on. The message names the feature to turn off. `cli.add_command(...)` is held to the same rule.
 - **With no default**, a bare invocation prints the help and exits 0.

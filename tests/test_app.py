@@ -1501,6 +1501,23 @@ def test_one_free_command_behaves_under_each_app_it_is_added_to():
     assert "Secret Burger Recipe" in _run(cheeky, "--burger", "free-near", "x").stderr
 
 
+def test_features_are_resolved_when_the_free_command_runs():
+    with_cache = app.new("alpha", version=VERSION)
+    without_cache = app.new(
+        "beta", version=VERSION, features=app.DEFAULT_FEATURES - {app.Feature.CACHE}
+    )
+    with_cache.add_command(free_near)
+    without_cache.add_command(free_near)
+
+    first = _run(with_cache, "--no-colour", "--debug-summary", "free-near", "x")
+    second = _run(without_cache, "--no-colour", "--debug-summary", "free-near", "x")
+
+    assert "Debug summary" in first.stderr
+    assert "Cache:" in first.stderr
+    assert "Debug summary" in second.stderr
+    assert "Cache:" not in second.stderr
+
+
 def test_add_command_default_runs_bare_and_only_one_may_be_default():
     cli = _demo(update_repo=None)
     cli.add_command(free_bare, default=True)
@@ -1603,3 +1620,102 @@ def test_an_app_split_across_modules_runs(tmp_path, monkeypatch):
     assert result.exit_code == ExitCode.OK, result.output
     assert result.stdout.strip() == "near Leeds"
     assert re.search(r"Items processed:\s+2", result.stderr)
+
+
+# ── Bare decorators, names and shared groups ───────────────────────────────
+
+
+@app.command
+def free_bare_decorated(settings):
+    """Made without brackets."""
+    app.echo("no brackets")
+
+
+@app.group
+def bare_tools():
+    """A group made without brackets."""
+
+
+@bare_tools.command
+def inside(settings):
+    """Inside it."""
+    app.echo("inside ran")
+
+
+def test_the_free_decorators_work_without_brackets():
+    cli = _demo(update_repo=None)
+    cli.add_command(free_bare_decorated)
+    cli.add_command(bare_tools)
+
+    assert _run(cli, "free-bare-decorated").stdout.startswith("no brackets")
+    assert _run(cli, "bare-tools", "inside").stdout.startswith("inside ran")
+
+
+def test_add_command_under_a_new_name_runs_under_that_name():
+    cli = _demo(update_repo=None)
+    cli.add_command(free_bare, name="find")
+
+    assert "bare ran" in _run(cli, "find").stdout
+    assert _run(cli, "free-bare").exit_code == USAGE_ERROR
+
+
+def test_add_command_name_is_checked_against_the_built_ins():
+    cli = _demo()
+    with pytest.raises(ValueError, match="UPDATES"):
+        cli.add_command(free_bare, name="update")
+
+
+def test_default_errors_name_the_name_it_was_added_under():
+    cli = _demo(update_repo=None)
+    with pytest.raises(ValueError, match="'towns' cannot be the default"):
+        cli.add_command(free_needs_place, name="towns", default=True)
+
+    cli.add_command(free_bare, name="towns", default=True)
+    with pytest.raises(ValueError, match="'towns' is already the default.*'other'"):
+        cli.add_command(free_near, name="other", default=True)
+    with pytest.raises(ValueError, match="'places' is a group"):
+        cli.add_command(free_places, name="places", default=True)
+
+
+def test_replacing_a_default_by_name_makes_the_new_command_the_default():
+    cli = _demo(update_repo=None)
+    cli.add_command(free_bare, name="towns", default=True)
+
+    @app.command()
+    def replacement(settings):
+        """The new one."""
+        app.echo("replacement ran")
+
+    cli.add_command(replacement, name="towns")
+
+    assert "replacement ran" in _run(cli, "--no-colour").stdout
+
+
+@app.group()
+def shared_tools():
+    """Tools shared by two apps."""
+
+
+@shared_tools.command(default=True)
+def overview(settings):
+    """Overview."""
+    app.echo(f"overview from {current_app().app_name}")
+
+
+def test_one_free_group_with_a_default_works_under_two_apps():
+    first = app.new("alpha", version=VERSION)
+    second = app.new("beta", version=VERSION)
+    first.add_command(shared_tools)
+    second.add_command(shared_tools)
+
+    assert "overview from alpha" in _run(first, "--no-colour", "shared-tools").stdout
+    assert "overview from beta" in _run(second, "--no-colour", "shared-tools").stdout
+
+
+@pytest.mark.parametrize("decorator", [app.command, app.group])
+def test_a_free_decorator_refuses_default_with_a_pointer(decorator):
+    with pytest.raises(TypeError, match=r"add_command\(cmd, default=True\)"):
+
+        @decorator(default=True)
+        def thing(settings=None):
+            """Thing."""

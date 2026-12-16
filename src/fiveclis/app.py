@@ -717,7 +717,7 @@ class _AppCommands:
     nested at any depth behaves the same.
     """
 
-    _default: click.Command | None = None
+    _default_name: str | None = None
 
     def command(self, *args: Any, default: bool = False, **attrs: Any):
         """Decorator: make a command and add it here.
@@ -758,24 +758,25 @@ class _AppCommands:
         At most one command per group is the default, and it must be runnable
         with no arguments. A group cannot be the default.
         """
+        effective = name or cmd.name or ""
         if default:
-            self._check_can_be_default(cmd)
+            self._check_can_be_default(cmd, effective)
         super().add_command(cmd, name)
         if default:
-            self._default = cmd
+            self._default_name = effective
 
-    def _check_can_be_default(self, cmd: click.Command) -> None:
+    def _check_can_be_default(self, cmd: click.Command, name: str) -> None:
         if isinstance(cmd, click.Group):
-            raise ValueError(f"{cmd.name!r} is a group, so it cannot be the default")
-        if self._default is not None:
+            raise ValueError(f"{name!r} is a group, so it cannot be the default")
+        if self._default_name is not None and self._default_name != name:
             raise ValueError(
-                f"{self._default.name!r} is already the default command, "
-                f"so {cmd.name!r} cannot be as well"
+                f"{self._default_name!r} is already the default command, "
+                f"so {name!r} cannot be as well"
             )
-        self._check_runs_bare(cmd)
+        self._check_runs_bare(cmd, name)
 
     @staticmethod
-    def _check_runs_bare(cmd: click.Command) -> None:
+    def _check_runs_bare(cmd: click.Command, name: str) -> None:
         """A default command must be runnable with nothing on the command line.
 
         Checked when it is registered, and again before it runs, because a
@@ -784,16 +785,22 @@ class _AppCommands:
         for param in cmd.params:
             if param.required and _default_of(param) is None:
                 raise ValueError(
-                    f"{cmd.name!r} cannot be the default command: "
+                    f"{name!r} cannot be the default command: "
                     f"{param.name!r} is required and has no default"
                 )
 
     def run_bare(self, ctx: click.Context) -> None:
-        """Run the default command, or show help when there is none."""
-        if self._default is not None:
-            self._check_runs_bare(self._default)
-            ctx.invoke(self._default)
-            return
+        """Run the default command, or show help when there is none.
+
+        The default is looked up by name, so a command added later under the
+        same name takes its place.
+        """
+        if self._default_name is not None:
+            default = self.get_command(ctx, self._default_name)
+            if default is not None:
+                self._check_runs_bare(default, self._default_name)
+                ctx.invoke(default)
+                return
         click.echo(ctx.get_help(), color=_stdout_colour())
         ctx.exit(ExitCode.OK)
 
@@ -807,6 +814,16 @@ class _AppGroup(_AppCommands, click.Group):
         super().__init__(*args, **kwargs)
 
 
+def _refuse_default(attrs: dict, kind: str) -> None:
+    """A free decorator does not know its group, so it cannot be the default."""
+    if "default" in attrs:
+        raise TypeError(
+            f"app.{kind}() takes no default=: a default belongs to the group "
+            "it is added to. Use cli.add_command(cmd, default=True), or "
+            "@cli.command(default=True)"
+        )
+
+
 def command(*args: Any, **attrs: Any):
     """Decorator: make a command whose function receives ``settings`` first.
 
@@ -815,6 +832,7 @@ def command(*args: Any, **attrs: Any):
     it runs under gives it its Settings and its end-of-run chores. Takes
     Click's own keywords, such as a name, and works with or without brackets.
     """
+    _refuse_default(attrs, "command")
     if len(args) == 1 and callable(args[0]):
         return command(**attrs)(args[0])
 
@@ -833,6 +851,7 @@ def group(*args: Any, **attrs: Any):
     ``command``, ``group`` and ``add_command`` as an app. With no subcommand it
     shows its help, or runs its default command.
     """
+    _refuse_default(attrs, "group")
     if len(args) == 1 and callable(args[0]):
         return group(**attrs)(args[0])
 
@@ -997,7 +1016,7 @@ class App(_AppCommands, click.Group):
 
         if ctx.invoked_subcommand in self._config_free:
             return
-        if ctx.invoked_subcommand is None and self._default is None:
+        if ctx.invoked_subcommand is None and self._default_name is None:
             self.run_bare(ctx)
 
         settings = self._build_settings(
