@@ -85,10 +85,12 @@ __all__ = [
     "Shell",
     "TTL",
     "argument",
+    "command",
     "echo",
     "env_flag_is_set",
     "fail",
     "flag",
+    "group",
     "info",
     "new",
     "option",
@@ -651,22 +653,41 @@ def _finish_run(settings: Settings, features: frozenset[Feature]) -> None:
 # ── Commands and groups ────────────────────────────────────────────────────
 
 
-def _command_function(func: Callable, app: "App") -> Callable:
+def _running_app(ctx: click.Context) -> "App":
+    """The App this run belongs to, found when the command runs.
+
+    A fiveclis command is not tied to an app when it is written, so one command
+    can be added to several. Raises ``RuntimeError`` when the run is not under
+    an :class:`App`, which is a programming error.
+    """
+    root = ctx.find_root().command
+    if not isinstance(root, App):
+        raise RuntimeError(
+            "this command was made with fiveclis.app.command() but is not part "
+            "of an app: add it to the App that app.new() returns, with "
+            "cli.add_command(...)"
+        )
+    return root
+
+
+def _command_function(func: Callable) -> Callable:
     """Wrap a command's function: it receives Settings, then the chores run.
 
     The chores run only once the outermost fiveclis command returns normally,
-    however commands are chained with ``ctx.invoke``.
+    however commands are chained with ``ctx.invoke``. Which features apply is
+    decided by the app that is running it.
     """
 
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
         ctx = click.get_current_context()
+        features = _running_app(ctx).features
         outermost = not ctx.meta.get(RUNNING_META_KEY)
         ctx.meta[RUNNING_META_KEY] = True
         try:
             result = func(ctx.obj, *args, **kwargs)
             if outermost and isinstance(ctx.obj, Settings):
-                _finish_run(ctx.obj, app.features)
+                _finish_run(ctx.obj, features)
             return result
         finally:
             if outermost:
@@ -692,57 +713,60 @@ def _group_function(func: Callable, group: "_AppCommands") -> Callable:
 class _AppCommands:
     """Mixin for ``click.Group``: commands that are handed Settings.
 
-    Shared by :class:`App` and the groups it makes, so a command nested at any
-    depth behaves the same.
+    Shared by :class:`App` and the groups made by :func:`group`, so a command
+    nested at any depth behaves the same.
     """
 
-    _app: "App"
     _default: click.Command | None = None
 
     def command(self, *args: Any, default: bool = False, **attrs: Any):
-        """Decorator: add a command whose function receives ``settings`` first.
+        """Decorator: make a command and add it here.
 
-        With ``default=True`` the command runs when this group is invoked with
-        no subcommand. At most one command per group may be the default, and
-        it must be runnable with no arguments.
+        The same as :func:`command` followed by :meth:`add_command`. With
+        ``default=True`` it runs when this group is invoked with no subcommand.
         """
         if len(args) == 1 and callable(args[0]):
             return self.command(default=default, **attrs)(args[0])
 
         def decorator(func: Callable) -> click.Command:
-            cmd = click.command(*args, **attrs)(func)
-            cmd.callback = _command_function(func, self._app)
-            self._register(cmd, default)
+            cmd = command(*args, **attrs)(func)
+            self.add_command(cmd, default=default)
             return cmd
 
         return decorator
 
     def group(self, *args: Any, **attrs: Any):
-        """Decorator: add a sub-group, a namespace for commands.
+        """Decorator: make a sub-group and add it here.
 
-        The group's own function takes no ``settings``; the commands inside it
-        do. With no subcommand it shows its help. Its commands may have a
-        default; the group itself cannot be one.
+        The same as :func:`group` followed by :meth:`add_command`.
         """
         if len(args) == 1 and callable(args[0]):
             return self.group(**attrs)(args[0])
 
         def decorator(func: Callable) -> click.Group:
-            group = click.group(*args, cls=_AppGroup, app=self._app, **attrs)(func)
-            group.callback = _group_function(func, group)
-            self._register(group, default=False)
-            return group
+            sub = group(*args, **attrs)(func)
+            self.add_command(sub)
+            return sub
 
         return decorator
 
-    def _register(self, cmd: click.Command, default: bool) -> None:
+    def add_command(
+        self, cmd: click.Command, name: str | None = None, *, default: bool = False
+    ) -> None:
+        """Add a command or group, optionally as this group's default.
+
+        At most one command per group is the default, and it must be runnable
+        with no arguments. A group cannot be the default.
+        """
         if default:
             self._check_can_be_default(cmd)
-        self.add_command(cmd)
+        super().add_command(cmd, name)
         if default:
             self._default = cmd
 
     def _check_can_be_default(self, cmd: click.Command) -> None:
+        if isinstance(cmd, click.Group):
+            raise ValueError(f"{cmd.name!r} is a group, so it cannot be the default")
         if self._default is not None:
             raise ValueError(
                 f"{self._default.name!r} is already the default command, "
@@ -775,13 +799,49 @@ class _AppCommands:
 
 
 class _AppGroup(_AppCommands, click.Group):
-    """A sub-group made by :meth:`App.group`."""
+    """A group made by :func:`group`: a namespace for fiveclis commands."""
 
-    def __init__(self, *args: Any, app: "App", **kwargs: Any) -> None:
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         kwargs.setdefault("invoke_without_command", True)
         kwargs.setdefault("no_args_is_help", False)
         super().__init__(*args, **kwargs)
-        self._app = app
+
+
+def command(*args: Any, **attrs: Any):
+    """Decorator: make a command whose function receives ``settings`` first.
+
+    Not tied to an app, so it can live in a module that never sees the
+    :class:`App`. Add it with ``cli.add_command(...)``. When it runs, the app
+    it runs under gives it its Settings and its end-of-run chores. Takes
+    Click's own keywords, such as a name, and works with or without brackets.
+    """
+    if len(args) == 1 and callable(args[0]):
+        return command(**attrs)(args[0])
+
+    def decorator(func: Callable) -> click.Command:
+        cmd = click.command(*args, **attrs)(func)
+        cmd.callback = _command_function(func)
+        return cmd
+
+    return decorator
+
+
+def group(*args: Any, **attrs: Any):
+    """Decorator: make a group, a namespace for commands.
+
+    Its function takes no ``settings``. Its commands do, and it has the same
+    ``command``, ``group`` and ``add_command`` as an app. With no subcommand it
+    shows its help, or runs its default command.
+    """
+    if len(args) == 1 and callable(args[0]):
+        return group(**attrs)(args[0])
+
+    def decorator(func: Callable) -> click.Group:
+        made = click.group(*args, cls=_AppGroup, **attrs)(func)
+        made.callback = _group_function(func, made)
+        return made
+
+    return decorator
 
 
 class App(_AppCommands, click.Group):
@@ -817,7 +877,6 @@ class App(_AppCommands, click.Group):
             no_args_is_help=False,
             **attrs,
         )
-        self._app = self
         self._config_free = CONFIG_FREE_COMMANDS & self._built_in_command_names()
         self._add_built_in_commands()
 
@@ -870,7 +929,9 @@ class App(_AppCommands, click.Group):
 
     # -- built-in commands -------------------------------------------------
 
-    def add_command(self, cmd: click.Command, name: str | None = None) -> None:
+    def add_command(
+        self, cmd: click.Command, name: str | None = None, *, default: bool = False
+    ) -> None:
         """Add a command, refusing a name an active built-in already has."""
         feature = BUILT_IN_COMMANDS.get(name or cmd.name or "")
         if feature in self.features:
@@ -879,7 +940,7 @@ class App(_AppCommands, click.Group):
                 f"{feature.name} feature; turn that off with features= to "
                 f"define your own"
             )
-        super().add_command(cmd, name)
+        super().add_command(cmd, name, default=default)
 
     def config_keys(self) -> frozenset[str]:
         """The config-file options the enabled features offer."""

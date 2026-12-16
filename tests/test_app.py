@@ -7,6 +7,7 @@ filesystem with ``tmp_path``, the environment with ``monkeypatch``.
 
 import pathlib
 import re
+import sys
 from enum import StrEnum
 
 import click
@@ -1413,3 +1414,192 @@ def test_a_plain_click_command_without_the_decision_falls_back_to_the_environmen
     assert not ANSI.search(plain_result.stderr)
     monkeypatch.delenv(NO_COLOUR_ENVVAR)
     assert ANSI.search(CliRunner().invoke(plain, [], color=True).stderr)
+
+
+# ── Free-standing commands and groups ──────────────────────────────────────
+
+
+@app.command()
+@app.argument("place")
+def free_near(settings, place):
+    """Find burgers near PLACE."""
+    app.echo(f"near {place} as {current_app().app_name}")
+    settings.items_processed = 4
+
+
+@app.command()
+def free_bare(settings):
+    """Runs when nothing else is named."""
+    app.echo("bare ran")
+
+
+@app.command()
+@app.argument("place")
+def free_needs_place(settings, place):
+    """Cannot run bare."""
+
+
+@app.group()
+def free_places():
+    """Work with places."""
+
+
+@free_places.command()
+@app.argument("name")
+def add(settings, name):
+    """Add NAME."""
+    app.echo(f"added {name}")
+
+
+@free_places.group()
+def deep():
+    """Nested."""
+
+
+@deep.command(default=True)
+def show(settings):
+    """Show."""
+    app.echo("deep show")
+
+
+def test_a_free_command_added_to_an_app_gets_settings_and_chores():
+    cli = _demo(update_repo=None)
+    cli.add_command(free_near)
+
+    result = _run(cli, "--no-colour", "--debug-summary", "free-near", "Leeds")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert result.stdout.strip() == "near Leeds as demo"
+    assert re.search(r"Items processed:\s+4", result.stderr)
+
+
+def test_a_free_group_with_nested_commands_works_at_any_depth():
+    cli = _demo(update_repo=None)
+    cli.add_command(free_places)
+
+    added = _run(cli, "--no-colour", "free-places", "add", "Leeds")
+    deep_result = _run(cli, "--no-colour", "--debug-summary", "free-places", "deep")
+
+    assert added.stdout.strip() == "added Leeds"
+    assert deep_result.stdout.strip() == "deep show"
+    assert "Debug summary" in deep_result.stderr
+
+
+def test_one_free_command_behaves_under_each_app_it_is_added_to():
+    plain = app.new("alpha", version=VERSION)
+    cheeky = app.new("beta", version=VERSION, features=WITH_WHIMSY)
+    plain.add_command(free_near)
+    cheeky.add_command(free_near)
+
+    first = _run(plain, "--no-colour", "free-near", "x")
+    second = _run(cheeky, "--no-colour", "free-near", "x")
+
+    assert first.stdout.strip() == "near x as alpha"
+    assert second.stdout.strip() == "near x as beta"
+    assert "--burger" not in _run(plain, "free-near", "--help").output
+    assert _run(plain, "--burger", "free-near", "x").exit_code == USAGE_ERROR
+    assert "Secret Burger Recipe" in _run(cheeky, "--burger", "free-near", "x").stderr
+
+
+def test_add_command_default_runs_bare_and_only_one_may_be_default():
+    cli = _demo(update_repo=None)
+    cli.add_command(free_bare, default=True)
+
+    assert "bare ran" in _run(cli, "--no-colour").stdout
+    with pytest.raises(ValueError, match="already the default"):
+        cli.add_command(free_near, default=True)
+
+
+def test_add_command_default_with_a_required_parameter_is_rejected():
+    cli = _demo(update_repo=None)
+    with pytest.raises(ValueError, match="'place' is required"):
+        cli.add_command(free_needs_place, default=True)
+    assert "free-needs-place" not in cli.commands
+
+
+def test_a_group_cannot_be_added_as_the_default():
+    cli = _demo(update_repo=None)
+    with pytest.raises(ValueError, match="group"):
+        cli.add_command(free_places, default=True)
+
+
+def test_add_command_on_a_free_group_takes_default_too():
+    @app.group()
+    def tools():
+        """Tools."""
+
+    tools.add_command(free_bare, default=True)
+    cli = _demo(update_repo=None)
+    cli.add_command(tools)
+
+    assert "bare ran" in _run(cli, "--no-colour", "tools").stdout
+    with pytest.raises(ValueError, match="already the default"):
+        tools.add_command(free_near, default=True)
+
+
+def test_a_free_command_added_to_a_plain_click_group_names_app_new():
+    plain = click.Group("plain")
+    plain.add_command(free_bare)
+
+    result = _run(plain, "free-bare")
+
+    assert isinstance(result.exception, RuntimeError)
+    assert "app.new()" in str(result.exception)
+
+
+def test_a_free_command_cannot_take_an_active_built_ins_name():
+    cli = _demo()
+
+    @app.command("update")
+    def mine(settings):
+        """Mine."""
+
+    with pytest.raises(ValueError, match="UPDATES"):
+        cli.add_command(mine)
+
+
+def test_decorated_commands_and_groups_still_register_on_the_app():
+    cli = _demo(update_repo=None)
+
+    @cli.group()
+    def places():
+        """Places."""
+
+    @places.command(default=True)
+    def ls(settings):
+        """List."""
+        app.echo("listing")
+
+    assert "listing" in _run(cli, "--no-colour", "places").stdout
+
+
+def test_an_app_split_across_modules_runs(tmp_path, monkeypatch):
+    package = tmp_path / "splitdemo"
+    package.mkdir()
+    (package / "__init__.py").write_text("")
+    (package / "near.py").write_text(
+        "from fiveclis import app\n\n\n"
+        "@app.command()\n"
+        '@app.argument("place")\n'
+        "def near(settings, place):\n"
+        '    """Find places."""\n'
+        '    app.echo(f"near {place}")\n'
+        "    settings.items_processed = 2\n"
+    )
+    (package / "main.py").write_text(
+        "from fiveclis import app\n"
+        "from splitdemo import near\n\n"
+        'cli = app.new("splitdemo", version="1.0.0")\n'
+        "cli.add_command(near.near)\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    try:
+        main = __import__("splitdemo.main", fromlist=["cli"])
+        result = _run(main.cli, "--no-colour", "--debug-summary", "near", "Leeds")
+    finally:
+        for name in [m for m in sys.modules if m.split(".")[0] == "splitdemo"]:
+            sys.modules.pop(name, None)
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert result.stdout.strip() == "near Leeds"
+    assert re.search(r"Items processed:\s+2", result.stderr)

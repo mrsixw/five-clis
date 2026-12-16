@@ -8,7 +8,7 @@
 
 ## Project Structure
 - `src/fiveclis/` — package source code
-  - `app.py` — the app layer wrapping Click: `app.new()`, `@cli.command()` (handed `Settings`), `argument`/`option`/`flag`, types, `echo`/`info`/`warn`/`fail`, `Feature`s, and the built-in flags and commands. See `docs/api/app.md`
+  - `app.py` — the app layer wrapping Click: `app.new()`, `@cli.command()` and free-standing `app.command()`/`app.group()` added with `cli.add_command()` (handed `Settings`), `argument`/`option`/`flag`, types, `echo`/`info`/`warn`/`fail`, `Feature`s, and the built-in flags and commands. See `docs/api/app.md`
   - `cli.py` — the demo app, written on `app.py` with no `import click` (replace `greet` with your own commands)
   - `context.py` — `AppContext`: app identity (names, version, update repo), configured once in `cli.py` through `app.new(...)` (which calls `configure`) and read back with `current_app()`. Only `cli.py` and `constants.py` may read `APP_NAME`, `BINARY_NAME`, `ENVVAR_PREFIX` or `UPDATE_CHECK_REPO`
   - `settings.py` — `Settings` dataclass resolved from flags + config file, handed to commands made with `@cli.command()` as their first argument

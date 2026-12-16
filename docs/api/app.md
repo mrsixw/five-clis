@@ -111,6 +111,84 @@ Options:
 
 `Looking within...` went to stderr and the places to stdout. `near Hull` exited 1 and `keep --ttl 0` exited 2. With `json = true` in `~/.config/fries/config.toml`, `fries near York` prints `["Fry Lab"]` without the flag: a global option falls back to the config file.
 
+Here `cli` is the `App` that `app.new()` returns, and its `.command()` and `.group()` register commands on it.
+
+## Splitting an app across files
+
+When one file is too many, write each command with the free-standing `app.command()` and `app.group()`, and add them to the app in one place. Three files:
+
+```python
+# main.py
+from fiveclis import app
+
+import near
+import show
+
+cli = app.new("fries", help="Burger places near you.")
+cli.add_command(near.near)
+cli.add_command(show.show, default=True)
+
+if __name__ == "__main__":
+    cli()
+```
+
+```python
+# near.py
+from fiveclis import app
+
+PLACES = {"leeds": ["Burger Shack", "Patty Palace"], "york": ["Fry Lab"]}
+
+
+@app.command()
+@app.argument("place")
+@app.option("--limit", type=int, default=5, help="Most places to list.")
+def near(settings, place, limit):
+    """List burger places near PLACE."""
+    found = PLACES.get(place.lower())
+    if found is None:
+        app.fail(f"no places known near {place!r}")
+    for name in found[:limit]:
+        app.echo(name)
+    settings.items_processed = len(found[:limit])
+```
+
+```python
+# show.py
+from fiveclis import app
+
+TOWNS = ["Leeds", "York"]
+
+
+@app.command()
+def show(settings):
+    """List every town fries knows."""
+    for town in TOWNS:
+        app.echo(town)
+```
+
+Run as written, with `NO_COLOR` set, as `python main.py`:
+
+```text
+$ fries
+Leeds
+York
+$ fries show
+Leeds
+York
+$ fries near Leeds --limit 1
+Burger Shack
+$ fries --debug-summary near York
+Fry Lab
+🐛 Debug summary
+  Total elapsed:   0.00s
+  Items processed: 1
+  Cache:           disabled
+$ fries near Hull
+Error: no places known near 'Hull'
+```
+
+The command modules import `fiveclis` and nothing of yours, so imports point one way: `main.py` imports the commands, and they never import it back. Registration is explicit, in one place, instead of a side effect of importing a module. A command is not tied to an app until it is added, so the same one can be added to two apps and each runs it with its own features and identity.
+
 ## The contract
 
 ### `app.new`
@@ -154,12 +232,13 @@ A disabled feature's options and commands do not appear, and its config keys are
 def near(settings, place): ...
 ```
 
-`App.command()` makes a command whose function is handed the resolved `Settings` as its first argument. It works with or without brackets, and takes Click's own keywords such as a name.
+`app.command()` makes a command, free of any app, and `App.command()` does the same and adds it to that app. Either way the function is handed the resolved `Settings` as its first argument. It works with or without brackets, and takes Click's own keywords such as a name.
 
+- **`cli.add_command(cmd, name=None, *, default=False)`** adds a command made with `app.command()` or `app.group()`, and takes `default` like `@cli.command(default=True)` does. Settings and the chores come from the app the command is running under, found when it runs. A fiveclis command run under a plain `click.Group` raises `RuntimeError`, naming `app.new()`.
 - **`default=True`** runs that command when the app is invoked with no subcommand. At most one command is the default, and a second raises `ValueError` when it is defined. A default command that has a required argument or option with no default also raises `ValueError`, because it could never run bare. The check runs again before the default runs, in case a decorator stacked above `@cli.command()` added a parameter.
 - **Names.** A command or group named `config`, `completions` or `update` raises `ValueError` when it is defined, while that built-in's feature is on. The message names the feature to turn off. `cli.add_command(...)` is held to the same rule.
 - **With no default**, a bare invocation prints the help and exits 0.
-- **`App.group()`** makes a group, a namespace for commands. Its own function takes no `settings` (a zero-argument function is right). The commands inside it are handed `Settings` just as top-level ones are, and one of them may be `default=True` for the group. A group cannot itself be the default command.
+- **`app.group()` and `App.group()`** make a group, a namespace for commands. Its own function takes no `settings` (a zero-argument function is right). The commands inside it are handed `Settings` just as top-level ones are, and one of them may be `default=True` for the group. A group has the same `command()`, `group()` and `add_command()` as the app, nested to any depth. A group cannot itself be the default command.
 - **End-of-run chores** run after a command made with `command()` returns normally: the update notice, the whimsy, and the debug summary. They run once per invocation, after the outermost command, however commands chain with `ctx.invoke`. They do not run after a failure, a group callback or a built-in (`config *`, `completions`, `update`).
 
 Commands feed the debug summary through `Settings`: set `settings.items_processed` and add labelled rows to `settings.summary_rows`.

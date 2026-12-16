@@ -50,7 +50,7 @@ Each public part of the library gets one page. Each page has these sections:
 
 | Page | Covers |
 | --- | --- |
-| [The app layer](app.md) | `app.new`, commands, arguments, options, output, errors and the built-in features |
+| [The app layer](app.md) | `app.new`, commands (also free-standing, to split an app across files), arguments, options, output, errors and the built-in features |
 | [AppContext](app-context.md) | `configure`, `current_app`, `override_app` and the app's identity |
 
 ## Keeping it current
