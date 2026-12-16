@@ -16,6 +16,7 @@ describe how things work now; ADRs record why they were chosen.
 | [0007](0007-no-async-back-end.md) | No async back end; a bounded thread pool instead | Accepted |
 | [0008](0008-subpackages-in-one-distribution.md) | Standalone subpackages inside one distribution | Accepted |
 | [0009](0009-app-identity-via-appcontext.md) | App identity is configured once, as a process-wide `AppContext` | Accepted |
+| [0010](0010-wrap-click-in-an-app-layer.md) | Wrap Click in an opinionated app layer | Accepted |
 
 ## Writing one
 

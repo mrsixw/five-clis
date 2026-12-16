@@ -3,6 +3,14 @@
 One line of set-up tells the library who your app is:
 
 ```python
+from fiveclis import app
+
+cli = app.new("myapp")
+```
+
+`app.new` passes its identity arguments to `configure`, which is what stores the identity. Without the app layer you call it yourself:
+
+```python
 from fiveclis.context import configure
 
 configure("myapp")
@@ -45,108 +53,11 @@ myapp myapp.log
 None
 ```
 
-In the template app, `src/fiveclis/cli.py` makes the same call once at import time, from `constants.py`, and nothing else in the package names the app.
+In the template app, `src/fiveclis/cli.py` makes the same `app.new` call once at import time, from `constants.py`, and nothing else in the package names the app.
 
-## A whole Click app
+## A whole app
 
-fiveclis is meant to be an opinionated layer that wraps Click, so you write your app with fiveclis alone and drop down to Click only when you need to. That layer is [issue 110](https://github.com/mrsixw/five-clis/issues/110). Until it lands, a real CLI is a plain [Click](https://click.palletsprojects.com/) app with `configure` at the top, which calls the library's functions.
-
-This one has a global `--config` option and two commands, one of them taking an argument and two options:
-
-```python
-import click
-
-from fiveclis.cache import clear_cache, parse_ttl, read_cache, write_cache
-from fiveclis.config import load_config
-from fiveclis.context import configure
-from fiveclis.logger import configure as start_logging
-from fiveclis.logger import get_logger
-
-configure("myapp")  # before any command runs
-
-DEFAULT_TTL = "1h"
-
-
-def cache_key(word):
-    """The cache key for WORD, refusing anything but letters."""
-    if not word.isalpha():
-        raise click.BadParameter("letters only", param_hint="WORD")
-    return f"word-{word}"
-
-
-@click.group()
-@click.option(
-    "--config",
-    "config_path",
-    type=click.Path(exists=True, dir_okay=False),
-    help="A TOML config file.",
-)
-@click.pass_context
-def main(ctx, config_path):
-    """Look words up, remembering the answers."""
-    start_logging()
-    try:
-        ctx.obj = load_config(config_path)  # {} when there is no config file
-    except ValueError as err:
-        raise click.ClickException(str(err)) from err
-
-
-@main.command()
-@click.argument("word")
-@click.option("--ttl", default=None, help="How long an answer is kept, such as 5m.")
-@click.option("--shout", is_flag=True, help="Print the answer in capitals.")
-@click.pass_obj
-def lookup(cfg, word, ttl, shout):
-    """Look WORD up, from the cache if it is fresh."""
-    key = cache_key(word)
-    try:
-        seconds = parse_ttl(ttl if ttl is not None else cfg.get("ttl", DEFAULT_TTL))
-    except ValueError as err:
-        if ttl is not None:
-            raise click.BadParameter(str(err), param_hint="--ttl") from err
-        raise click.ClickException(f"ttl in the config file: {err}") from err
-
-    entry = read_cache(key, ttl=seconds)
-    if entry is None:
-        get_logger().info("looking up %s", word)
-        entry = {"word": word, "letters": len(word)}
-        write_cache(key, entry)
-        click.echo("(fetched)", err=True)
-
-    text = f"{entry['word']} has {entry['letters']} letters"
-    click.echo(text.upper() if shout else text)
-
-
-@main.command()
-@click.argument("word")
-def forget(word):
-    """Drop WORD from the cache."""
-    click.echo("forgotten" if clear_cache(cache_key(word)) else "nothing to forget")
-
-
-if __name__ == "__main__":
-    main()
-```
-
-```text
-$ myapp lookup chips
-(fetched)
-chips has 5 letters
-$ myapp lookup chips --shout
-CHIPS HAS 5 LETTERS
-$ myapp lookup chips --ttl 0
-Error: Invalid value for --ttl: TTL must be positive, got '0'
-$ myapp lookup ../chips
-Error: Invalid value for WORD: letters only
-$ myapp forget chips
-forgotten
-```
-
-`(fetched)` goes to stderr and the answer to stdout. A `ttl = "5m"` line in the config file sets the default, and `--ttl` beats it.
-
-`cache_key` is there because the cache does not yet make keys safe, so a key built from user input could reach outside the cache directory ([issue 111](https://github.com/mrsixw/five-clis/issues/111)).
-
-Most of this is plumbing that issue 110 moves into the library: the `--config` option and its errors, logging set-up, turning `ValueError` into a Click error, and the flags and commands five-clis' own [`cli.py`](../../src/fiveclis/cli.py) already has, such as `--theme`, `--no-colour`, `completions`, `update` and `config`. After it, the two commands are what you write.
+A real CLI is more than the identity: it has commands, options and the built-in flags. That is [the app layer](app.md), and `app.new("myapp")` is the usual one line of set-up, because it calls `configure` for you. Use `configure` directly only when you use the library's parts without the app layer.
 
 ## The contract
 
@@ -217,7 +128,7 @@ with override_app(None):
 
 ## Testing your app
 
-Tests that import a helper module without importing `cli.py` would never see your `configure(...)` call, and would hit `AppNotConfiguredError`. Give the suite an identity with an autouse fixture in `tests/conftest.py`:
+Tests that import a helper module without importing `cli.py` would never see your `app.new(...)` call, and would hit `AppNotConfiguredError`. Give the suite an identity with an autouse fixture in `tests/conftest.py`:
 
 ```python
 @pytest.fixture(autouse=True)
@@ -226,7 +137,7 @@ def _app_identity():
         yield
 ```
 
-Keep the real `configure(...)` call in your `cli.py`, not in a package `__init__`: in five-clis the package is also the library, so configuring there would make importing the library set an app identity. The template's own `tests/conftest.py` does exactly this, as the five-clis app.
+Keep the real `app.new(...)` call (or `configure(...)`) in your `cli.py`, not in a package `__init__`: in five-clis the package is also the library, so configuring there would make importing the library set an app identity. The template's own `tests/conftest.py` does exactly this, as the five-clis app. An `App` also runs inside the identity it was built with, so two apps in one process each see their own.
 
 ## Configuration
 
